@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{TITLE}}</title><style>:root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--mute:#666;--line:#ddd;--acc:#2456a6;--S:#1a7f37;--C:#c62828;--N:#b26a00}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161616;--card:#202020;--ink:#eee;--mute:#aaa;--line:#3a3a3a;--acc:#7aa7ff;--S:#4caf50;--C:#ef5350;--N:#ffb74d}}
+:root[data-theme="dark"]{--bg:#161616;--card:#202020;--ink:#eee;--mute:#aaa;--line:#3a3a3a;--acc:#7aa7ff;--S:#4caf50;--C:#ef5350;--N:#ffb74d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+header h1{font-size:17px;margin:0 12px 0 0}input,select,textarea{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:6px 12px;font:inherit}
+.prog{color:var(--mute)}main{max-width:1100px;margin:0 auto;padding:16px}
+.help,.item{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin-bottom:18px}
+.help li{margin:3px 0}.item h2{font-size:14px;margin:0 0 6px;color:var(--mute);font-weight:500}
+.stmt{font-size:17px;font-weight:600;margin:4px 0 10px}.ev{border-left:3px solid var(--acc);padding:2px 12px;margin:8px 0}
+.ev p{margin:4px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:4px;font-variant-numeric:tabular-nums}
+.grid span{display:block;border:1px solid var(--line);border-radius:4px;padding:2px 4px;font-size:12px;text-align:center}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}th,td{border:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+.item img{width:100%;display:block;border:1px solid var(--line);cursor:zoom-in}
+details{margin:6px 0}summary{cursor:pointer;color:var(--acc)}.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.ctl textarea{flex:1 1 100%;min-height:34px}
+.lb.on[data-v=supported]{background:var(--S);color:#fff;border-color:var(--S)}.lb.on[data-v=contradicted]{background:var(--C);color:#fff;border-color:var(--C)}
+.lb.on[data-v=not_enough_evidence]{background:var(--N);color:#fff;border-color:var(--N)}
+@media (max-width:600px){header{position:static}}</style></head><body><header><h1>{{TITLE}}</h1><label>Labeller <input id="who" placeholder="your name" size="10"></label><label><input type="checkbox" id="ai"> I used AI help</label><span class="prog" id="prog"></span><button id="dl">Download CSV</button></header><main><div class="help"><b>Is this plan statement still valid, given the data and the plan text?</b>
+Use only what is on this page: the claim, the data printout under it and the plan page. Do not use AI tools,
+code, or any system output or label. If you do use AI help, tick the box at the top.
+<ul><li><b>Supported</b>: the data broadly agrees with the statement, in the past and today.</li>
+<li><b>Contradicted</b>: the data clearly disagrees with the statement (now, or already when the plan was written). Write what the data shows.</li>
+<li><b>Not enough evidence</b>: the printout does not let you decide: no data, the crop is not in the statistics, the data is mixed, or you are unsure. Write why.</li></ul>
+Use your own judgement: there is no fixed cut-off. Compare like with like (same season, same units: the plan
+uses '000 ha, the data ha). If the statement does not match its plan page, tick <b>Claim ≠ PDF</b> and say how;
+still label it against the data.
+Ticks are saved in this browser. When done, click <b>Download CSV</b> and send it to P3.</div>{{ITEMS}}</main><script>const KEY="{{KEY}}",N={{N}};let st={};try{st=JSON.parse(localStorage.getItem(KEY)||"{}")}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}};
+const who=document.getElementById("who"),ai=document.getElementById("ai");who.value=st._who||"";ai.checked=!!st._ai;
+who.oninput=()=>{st._who=who.value;save()};ai.onchange=()=>{st._ai=ai.checked;save()};let last=Date.now();
+function prog(){const n=Object.keys(st).filter(k=>!k.startsWith("_")&&st[k].label).length;document.getElementById("prog").textContent=n+" / "+N+" labelled"}
+document.querySelectorAll(".item").forEach(it=>{const id=it.dataset.id;const s=st[id]||(st[id]={});
+ const nt=it.querySelector("textarea"),cf=it.querySelector("select"),tm=it.querySelector("input.t"),pm=it.querySelector("input.pm");
+ const paint=()=>it.querySelectorAll(".lb").forEach(b=>b.classList.toggle("on",b.dataset.v===s.label));
+ nt.value=s.notes||"";cf.value=s.conf||"";tm.value=s.time||"";pm.checked=!!s.pdf;paint();
+ it.querySelectorAll(".lb").forEach(b=>b.onclick=()=>{s.label=b.dataset.v;if(!s.time){s.time=Math.min(1800,Math.round((Date.now()-last)/1000));tm.value=s.time}last=Date.now();paint();save();prog()});
+ nt.oninput=()=>{s.notes=nt.value;save()};cf.onchange=()=>{s.conf=cf.value;save()};tm.oninput=()=>{s.time=tm.value;save()};pm.onchange=()=>{s.pdf=pm.checked;save()};});
+document.querySelectorAll(".item img").forEach(i=>i.onclick=()=>{const w=window.open();if(w)w.document.write('<img src="'+i.src+'" style="width:100%">')});
+const q=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
+document.getElementById("dl").onclick=()=>{const miss=[...document.querySelectorAll(".item")].filter(it=>{const s=st[it.dataset.id]||{};return s.label&&s.label!=="supported"&&!(s.notes||"").trim()});
+ if(miss.length&&!confirm(miss.length+" contradicted / not-enough-evidence labels have no note. Download anyway?"))return;
+ let o="item_id,label,pdf_mismatch,labeller,labeller_type,notes,confidence,time_seconds\n";
+ document.querySelectorAll(".item").forEach(it=>{const s=st[it.dataset.id]||{};o+=[it.dataset.id,s.label,s.pdf?"yes":"",who.value,ai.checked?"ai_assisted":"human",s.notes,s.conf,s.time].map(q).join(",")+"\n"});
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([o],{type:"text/csv"}));a.download="labels_{{FILE}}_"+(who.value||"noname").replace(/\W+/g,"_")+".csv";a.click()};prog();</script></body></html>

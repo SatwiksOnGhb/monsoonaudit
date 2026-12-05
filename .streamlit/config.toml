@@ -1,0 +1,15 @@
+# Look of the dashboard (see dashboard/ui.py for the rest). Streamlit reads this file from the folder you start it in,
+# so run:  streamlit run dashboard/app.py   from the repository root.
+[theme]
+base = "light"
+primaryColor = "#1B7F79"
+backgroundColor = "#F5F6F2"
+secondaryBackgroundColor = "#EAEFF2"
+textColor = "#1B2A33"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

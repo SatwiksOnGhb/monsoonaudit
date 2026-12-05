@@ -1,0 +1,134 @@
+state,crop_district,crop_district_code,map_district_2011,census_code_2011,plan_district,relation,series_group,note
+Karnataka,Bagalkote,524,Bagalkot,556,Bagalkot,renamed,Bagalkot,
+Karnataka,Ballari,528,Bellary,565,Bellary,renamed,Bellary,lost Vijayanagara in 2021; add Vijayanagara back
+Karnataka,Belagavi,527,Belgaum,555,Belgaum,renamed,Belgaum,
+Karnataka,Bengaluru Rural,526,Bangalore Rural,583,Bengaluru Rural,renamed,Bangalore Rural+Ramanagara,lost Ramanagara in 2007; see series_group
+Karnataka,Bengaluru South,631,Ramanagara,584,Ramanagara,renamed,Bangalore Rural+Ramanagara,"Ramanagara, renamed Bengaluru South in 2025"
+Karnataka,Bengaluru Urban,525,Bangalore,572,,renamed,Bangalore,no plan for this district
+Karnataka,Bidar,529,Bidar,558,Bidar,same,Bidar,
+Karnataka,Chamarajanagar,531,Chamrajnagar,578,Chamarajanagar,renamed,Chamrajnagar,spelling
+Karnataka,Chikkaballapura,630,Chikkaballapura,582,Chikkaballapur,same,Kolar+Chikkaballapura,
+Karnataka,Chikkamagaluru,532,Chikmagalur,570,Chikmagalur,renamed,Chikmagalur,
+Karnataka,Chitradurga,533,Chitradurga,566,Chitradurga,same,Chitradurga,
+Karnataka,Dakshina Kannada,534,Dakshina Kannada,575,Dakshina Kannada,same,Dakshina Kannada,
+Karnataka,Davanagere,535,Davanagere,567,Davanagere,same,Davanagere,
+Karnataka,Dharwad,536,Dharwad,562,Dharwad,same,Dharwad,
+Karnataka,Gadag,537,Gadag,561,Gadag,same,Gadag,
+Karnataka,Hassan,539,Hassan,574,Hassan,same,Hassan,
+Karnataka,Haveri,540,Haveri,564,Haveri,same,Haveri,
+Karnataka,Kalaburagi,538,Gulbarga,579,Gulbarga,renamed,Gulbarga+Yadgir,
+Karnataka,Kodagu,541,Kodagu,576,Kodagu,same,Kodagu,
+Karnataka,Kolar,542,Kolar,581,Kolar,same,Kolar+Chikkaballapura,
+Karnataka,Koppal,543,Koppal,560,Koppal,same,Koppal,
+Karnataka,Mandya,544,Mandya,573,Mandya,same,Mandya,
+Karnataka,Mysuru,545,Mysore,577,Mysore,renamed,Mysore,
+Karnataka,Raichur,546,Raichur,559,Raichur,same,Raichur,
+Karnataka,Shivamogga,547,Shimoga,568,Shimoga,renamed,Shimoga,
+Karnataka,Tumakuru,548,Tumkur,571,Tumkur,renamed,Tumkur,
+Karnataka,Udupi,549,Udupi,569,Udupi,same,Udupi,
+Karnataka,Uttara Kannada,550,Uttara Kannada,563,Uttara Kannada,same,Uttara Kannada,
+Karnataka,Vijayanagara,738,Bellary,565,Bellary,split,Bellary,formed 2021 from Ballari
+Karnataka,Vijayapura,530,Bijapur,557,Bijapur,renamed,Bijapur,
+Karnataka,Yadgir,635,Yadgir,580,Yadgir,same,Gulbarga+Yadgir,
+Maharashtra,Ahilyanagar,466,Ahmadnagar,522,Ahmednagar,renamed,Ahmadnagar,"Ahmednagar, renamed 2024"
+Maharashtra,Akola,467,Akola,501,Akola,same,Akola,
+Maharashtra,Amravati,468,Amravati,503,Amravati,same,Amravati,
+Maharashtra,Beed,470,Bid,523,Beed,renamed,Bid,spelling
+Maharashtra,Bhandara,471,Bhandara,506,Bhandara,same,Bhandara,
+Maharashtra,Buldhana,472,Buldana,500,Buldhana,renamed,Buldana,spelling
+Maharashtra,Chandrapur,473,Chandrapur,509,Chandrapur,same,Chandrapur,
+Maharashtra,Chhatrapati Sambhajinagar,469,Aurangabad,515,Aurangabad,renamed,Aurangabad,renamed 2023
+Maharashtra,Dharashiv,488,Osmanabad,525,Osmanabad,renamed,Osmanabad,renamed 2023
+Maharashtra,Dhule,474,Dhule,498,Dhule,same,Dhule,
+Maharashtra,Gadchiroli,475,Garhchiroli,508,Gadchiroli,renamed,Garhchiroli,spelling
+Maharashtra,Gondia,476,Gondiya,507,Gondia,renamed,Gondiya,spelling
+Maharashtra,Hingoli,477,Hingoli,512,Hingoli,same,Hingoli,
+Maharashtra,Jalgaon,478,Jalgaon,499,Jalgaon,same,Jalgaon,
+Maharashtra,Jalna,479,Jalna,514,Jalna,same,Jalna,
+Maharashtra,Kolhapur,480,Kolhapur,530,Kolhapur,same,Kolhapur,
+Maharashtra,Latur,481,Latur,524,Latur,same,Latur,
+Maharashtra,Mumbai,482,Mumbai,519,,same,Mumbai,no plan for this district; almost no crop data
+Maharashtra,Mumbai Suburban,483,Mumbai Suburban,518,,same,Mumbai Suburban,no plan for this district; almost no crop data
+Maharashtra,Nagpur,484,Nagpur,505,Nagpur,same,Nagpur,
+Maharashtra,Nanded,485,Nanded,511,Nanded,same,Nanded,
+Maharashtra,Nandurbar,486,Nandurbar,497,Nandurbar,same,Nandurbar,
+Maharashtra,Nashik,487,Nashik,516,Nashik,same,Nashik,
+Maharashtra,Palghar,665,Thane,517,Thane; Palghar,split,Thane,formed 2014 from Thane; plan for Palghar is the Thane plan
+Maharashtra,Parbhani,489,Parbhani,513,Parbhani,same,Parbhani,
+Maharashtra,Pune,490,Pune,521,Pune,same,Pune,
+Maharashtra,Raigad,491,Raigarh,520,Raigad,renamed,Raigarh,spelling on the DataMeet map
+Maharashtra,Ratnagiri,492,Ratnagiri,528,Ratnagiri,same,Ratnagiri,
+Maharashtra,Sangli,493,Sangli,531,Sangli,same,Sangli,
+Maharashtra,Satara,494,Satara,527,Satara,same,Satara,
+Maharashtra,Sindhudurg,495,Sindhudurg,529,Sindhudurg,same,Sindhudurg,
+Maharashtra,Solapur,496,Solapur,526,Solapur,same,Solapur,
+Maharashtra,Thane,497,Thane,517,Thane; Palghar,same,Thane,
+Maharashtra,Wardha,498,Wardha,504,Wardha,same,Wardha,
+Maharashtra,Washim,499,Washim,502,Washim,same,Washim,
+Maharashtra,Yavatmal,500,Yavatmal,510,Yavatmal,same,Yavatmal,
+Rajasthan,Ajmer,86,Ajmer,119,Ajmer,same,Ajmer,
+Rajasthan,Alwar,87,Alwar,104,Alwar,same,Alwar,
+Rajasthan,Banswara,88,Banswara,125,Banswara,same,Chittaurgarh+Udaipur+Banswara+Pratapgarh,
+Rajasthan,Baran,89,Baran,128,Baran,same,Baran,
+Rajasthan,Barmer,90,Barmer,115,Barmer,same,Barmer,
+Rajasthan,Bharatpur,91,Bharatpur,105,Bharatpur,same,Bharatpur,
+Rajasthan,Bhilwara,92,Bhilwara,122,Bhilwara,same,Bhilwara,
+Rajasthan,Bikaner,93,Bikaner,101,Bikaner,same,Bikaner,
+Rajasthan,Bundi,94,Bundi,121,Bundi,same,Bundi,
+Rajasthan,Chittorgarh,95,Chittaurgarh,126,Chittorgarh,renamed,Chittaurgarh+Udaipur+Banswara+Pratapgarh,spelling
+Rajasthan,Churu,96,Churu,102,Churu,same,Churu,
+Rajasthan,Dausa,97,Dausa,109,Dausa,same,Dausa,
+Rajasthan,Dholpur,98,Dhaulpur,106,Dholpur,renamed,Dhaulpur,spelling
+Rajasthan,Dungarpur,99,Dungarpur,124,Dungarpur,same,Dungarpur,
+Rajasthan,Ganganagar,100,Ganganagar,99,Sri Ganganagar,same,Ganganagar,
+Rajasthan,Hanumangarh,101,Hanumangarh,100,Hanumangarh,same,Hanumangarh,
+Rajasthan,Jaipur,102,Jaipur,110,Jaipur,same,Jaipur,
+Rajasthan,Jaisalmer,103,Jaisalmer,114,Jaisalmer,same,Jaisalmer,
+Rajasthan,Jalore,104,Jalor,116,Jalore,renamed,Jalor,spelling
+Rajasthan,Jhalawar,105,Jhalawar,129,Jhalawar,same,Jhalawar,
+Rajasthan,Jhunjhunu,106,Jhunjhunun,103,Jhunjhunu,renamed,Jhunjhunun,spelling
+Rajasthan,Jodhpur,107,Jodhpur,113,Jodhpur,same,Jodhpur,
+Rajasthan,Karauli,108,Karauli,107,Karauli,same,Karauli,
+Rajasthan,Kota,109,Kota,127,Kota,same,Kota,
+Rajasthan,Nagaur,110,Nagaur,112,Nagaur,same,Nagaur,
+Rajasthan,Pali,111,Pali,118,Pali,same,Pali,
+Rajasthan,Pratapgarh,629,Pratapgarh,131,Pratapgarh,same,Chittaurgarh+Udaipur+Banswara+Pratapgarh,
+Rajasthan,Rajsamand,112,Rajsamand,123,Rajsamand,same,Rajsamand,
+Rajasthan,Sawai Madhopur,113,Sawai Madhopur,108,Sawai Madhopur,same,Sawai Madhopur,
+Rajasthan,Sikar,114,Sikar,111,Sikar,same,Sikar,
+Rajasthan,Sirohi,115,Sirohi,117,Sirohi,same,Sirohi,
+Rajasthan,Tonk,116,Tonk,120,Tonk,same,Tonk,
+Rajasthan,Udaipur,117,Udaipur,130,Udaipur,same,Chittaurgarh+Udaipur+Banswara+Pratapgarh,
+Telangana,Adilabad,501,Adilabad,532,Adilabad,same,Adilabad,
+Telangana,Bhadradri Kothagudem,690,Khammam,541,Khammam,split,Khammam,
+Telangana,Hanumakonda,686,Warangal,540,Warangal,mixed,Warangal,Warangal Urban until 2021; includes Huzurabad area from Karimnagar
+Telangana,Hyderabad,507,Hyderabad,536,,same,Hyderabad,no plan for this district; crop data only 1997-2000
+Telangana,Jagitial,681,Karimnagar,534,Karimnagar,split,Karimnagar,
+Telangana,Jangoan,689,Warangal,540,Warangal,mixed,Warangal,includes a few mandals from Nalgonda
+Telangana,Jayashankar Bhupalapally,687,Warangal,540,Warangal,mixed,Warangal,includes Mahadevpur/Kataram area from Karimnagar
+Telangana,Jogulamba Gadwal,695,Mahbubnagar,538,Mahabubnagar,split,Mahbubnagar,
+Telangana,Kamareddy,685,Nizamabad,533,Nizamabad,split,Nizamabad,
+Telangana,Karimnagar,508,Karimnagar,534,Karimnagar,same,Karimnagar,
+Telangana,Khammam,509,Khammam,541,Khammam,same,Khammam,
+Telangana,Kumuram Bheem Asifabad,699,Adilabad,532,Adilabad,split,Adilabad,
+Telangana,Mahabubabad,688,Warangal,540,Warangal,mixed,Warangal,includes Garla/Bayyaram area from Khammam
+Telangana,Mahabubnagar,512,Mahbubnagar,538,Mahabubnagar,renamed,Mahbubnagar,spelling
+Telangana,Mancherial,684,Adilabad,532,Adilabad,split,Adilabad,
+Telangana,Medak,513,Medak,535,Medak,same,Medak,
+Telangana,Medchal Malkajgiri,700,Rangareddy,537,Ranga Reddy,split,Rangareddy,
+Telangana,Mulugu,720,Warangal,540,Warangal,split,Warangal,formed 2019 from Jayashankar Bhupalapally
+Telangana,Nagarkurnool,694,Mahbubnagar,538,Mahabubnagar,split,Mahbubnagar,
+Telangana,Nalgonda,514,Nalgonda,539,Nalgonda,same,Nalgonda,
+Telangana,Narayanpet,721,Mahbubnagar,538,Mahabubnagar,split,Mahbubnagar,formed 2019 from Mahabubnagar
+Telangana,Nirmal,680,Adilabad,532,Adilabad,split,Adilabad,
+Telangana,Nizamabad,516,Nizamabad,533,Nizamabad,same,Nizamabad,
+Telangana,Peddapalli,682,Karimnagar,534,Karimnagar,split,Karimnagar,
+Telangana,Rajanna Sircilla,683,Karimnagar,534,Karimnagar,split,Karimnagar,
+Telangana,Ranga Reddy,518,Rangareddy,537,Ranga Reddy,renamed,Rangareddy,spelling; after 2016 also has Shadnagar area from Mahbubnagar
+Telangana,Sangareddy,691,Medak,535,Medak,split,Medak,
+Telangana,Siddipet,692,Medak,535,Medak,mixed,Medak,includes Husnabad area from Karimnagar and Cheriyal area from Warangal
+Telangana,Suryapet,696,Nalgonda,539,Nalgonda,split,Nalgonda,
+Telangana,Vikarabad,698,Rangareddy,537,Ranga Reddy,mixed,Rangareddy,includes Kodangal area from Mahbubnagar
+Telangana,Wanaparthy,693,Mahbubnagar,538,Mahabubnagar,split,Mahbubnagar,
+Telangana,Warangal,522,Warangal,540,Warangal,same,Warangal,
+Telangana,Yadadri Bhuvanagiri,697,Nalgonda,539,Nalgonda,split,Nalgonda,

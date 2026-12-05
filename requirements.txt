@@ -1,0 +1,20 @@
+# agents + evaluation
+pydantic>=2.5
+pyyaml>=6.0
+openai>=1.30
+httpx>=0.25
+requests>=2.31
+numpy>=1.24
+scipy>=1.10
+pandas>=2.0
+matplotlib>=3.7
+# database + dashboard
+psycopg2-binary>=2.9
+streamlit>=1.35
+altair>=5.0
+folium>=0.16
+branca>=0.7
+streamlit-folium>=0.20
+# tests
+pytest>=7.4
+pglast>=6.0

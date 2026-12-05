@@ -1,0 +1,127 @@
+"""Dashboard smoke tests: all six pages render with a fake data layer (no database needed).
+
+They check the page code (layout, empty and not-loaded states, text escaping), not the SQL. The SQL is checked by tests/test_sql_syntax.py
+and tests/test_dashboard_sql.py, and by running scripts/check_dashboard_queries.py against a loaded database (see dashboard/README.md).
+"""
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("streamlit")
+pytest.importorskip("folium")
+pytest.importorskip("streamlit_folium")
+pytest.importorskip("altair")
+from streamlit.testing.v1 import AppTest  # noqa: E402
+
+from .dash_fake import make_store  # noqa: E402
+
+APP = str(Path(__file__).resolve().parents[1] / "dashboard" / "app.py")
+PAGES = ["Overview", "District Explorer", "Plan Audit", "Rainfall Analytics", "Crop Analytics", "Model Evaluation"]
+
+
+def run_app(monkeypatch, **kw):
+    monkeypatch.setitem(sys.modules, "store", make_store(**kw))
+    return AppTest.from_file(APP, default_timeout=90).run()
+
+
+def goto(at, page):
+    at.sidebar.radio[0].set_value(page).run()
+    assert not at.exception, (page, [e.value for e in at.exception])
+    return at
+
+
+@pytest.mark.parametrize("empty_results", [False, True])
+@pytest.mark.parametrize("partial", [True, False])
+def test_all_pages_render(monkeypatch, empty_results, partial):
+    at = run_app(monkeypatch, empty_results=empty_results, partial=partial)
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.sidebar.radio[0].options == PAGES
+    for page in PAGES:
+        goto(at, page)
+        assert not at.exception, page
+
+
+def test_overview_numbers_come_from_the_data(monkeypatch):
+    at = run_app(monkeypatch)
+    text = " ".join(m.value for m in at.markdown)
+    assert "District plans" in text and ">3<" in text.replace(" ", "")      # 3 plans in the fake table
+    assert "750" in text                                                  # 300 + 250 + 200 claims extracted
+    assert "Claims checked" in text and "Verdicts" in text                # claim count and verdict count are separate cards
+    assert any("2 of 3" in m.value for m in at.markdown)                  # partial run is stated, not hidden
+
+
+def test_partial_run_warns_only_when_partial(monkeypatch):
+    at = run_app(monkeypatch, partial=True)
+    assert any("covers 2 of 3" in m.value for m in at.markdown)
+    at = run_app(monkeypatch, partial=False)
+    assert not any("covers" in m.value and "so far" in m.value for m in at.markdown)
+
+
+def test_no_runs_stops_with_warning(monkeypatch):
+    at = run_app(monkeypatch, no_runs=True)
+    assert not at.exception
+    assert any("No Karnataka run" in w.value for w in at.warning)
+    goto(at, "Model Evaluation")
+
+
+def test_district_explorer_never_shows_score_without_decided_and_confidence(monkeypatch):
+    at = run_app(monkeypatch)
+    goto(at, "District Explorer")
+    text = " ".join(m.value for m in at.markdown)
+    assert "Freshness score" in text and "Confidence" in text and "Decided verdicts" in text
+    assert "26 supported ÷ 32 decided" in text                           # formula uses the decided count
+
+
+def test_unscored_district_says_why(monkeypatch):
+    at = run_app(monkeypatch)
+    goto(at, "District Explorer")
+    at.selectbox(key="de_pick").set_value(556).run()                      # Bagalkot: only 10 decided... fake has freshness None
+    assert not at.exception
+    text = " ".join(m.value for m in at.markdown)
+    assert "Not scored" in text
+
+
+def test_district_not_in_run_is_flagged(monkeypatch):
+    at = run_app(monkeypatch, partial=True)
+    goto(at, "District Explorer")
+    at.selectbox(key="de_pick").set_value(557).run()
+    assert not at.exception
+    assert any("not in the selected run" in m.value for m in at.markdown)
+
+
+def test_plan_audit_filters_and_escaping(monkeypatch):
+    at = run_app(monkeypatch)
+    goto(at, "Plan Audit")
+    html = " ".join(m.value for m in at.markdown)
+    assert "<script>" not in html and "<b>bold" not in html               # database text is escaped
+    assert "&lt;b&gt;bold" in html or "&lt;script&gt;" in html
+    at.multiselect(key="au_verdict").set_value(["contradicted"]).run()
+    assert not at.exception
+    at.text_input(key="au_text").set_value("no such text anywhere").run()
+    assert not at.exception
+    assert any("No claims match" in m.value for m in at.markdown)
+
+
+def test_plan_audit_shows_no_verdict_state(monkeypatch):
+    at = run_app(monkeypatch)
+    goto(at, "Plan Audit")
+    at.selectbox(key="au_pick").set_value(557).run()                      # claims of the district that is not in the run
+    assert not at.exception
+    assert any("No verdict" in m.value for m in at.markdown)
+
+
+def test_model_evaluation_not_loaded_states(monkeypatch):
+    at = run_app(monkeypatch, empty_results=True)
+    goto(at, "Model Evaluation")
+    text = " ".join(m.value for m in at.markdown)
+    assert "Not available: four-system comparison" in text
+    assert "not loaded" in text
+
+
+def test_model_evaluation_with_results(monkeypatch):
+    at = run_app(monkeypatch)
+    goto(at, "Model Evaluation")
+    text = " ".join(m.value for m in at.markdown)
+    assert "Planted errors caught" in text or any("Planted errors caught" in s.value for s in at.markdown)
+    assert any("Macro-F1" in str(df.value.columns.tolist()) or "Macro-F1 (95% CI)" in df.value.columns for df in at.dataframe)

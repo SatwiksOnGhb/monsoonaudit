@@ -1,0 +1,7 @@
+# District lists per stage (census_code_2011). Team-agreed pilot: 5 Karnataka districts.
+# Data names (Person 1 export) -> 2011 / plan names: Chamarajanagar=Chamrajnagar, Kalaburagi=Gulbarga,
+# Shivamogga=Shimoga, Tumakuru=Tumkur (see data/district_crosswalk.csv).
+pilot: [578, 566, 579, 568, 571]   # Chamarajanagar, Chitradurga, Kalaburagi, Shivamogga, Tumakuru
+core: []                            # fill with the 105 codes at Checkpoint B
+# All 29 Karnataka plans (5 Dec 2026). Data: data/p2_karnataka (python -m src.agents.build_p2_data via build_by_code).
+karnataka: [555, 556, 557, 558, 559, 560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584]

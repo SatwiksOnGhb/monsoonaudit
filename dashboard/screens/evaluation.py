@@ -1,0 +1,249 @@
+"""Model Evaluation: how well the four systems do on the 300-claim test set, what the Verifier changes, and how the runs were set up.
+
+Everything is computed from stored predictions and answer keys. A part whose runs are not loaded says so instead of showing numbers.
+"""
+from __future__ import annotations
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+import calc
+import ui
+
+SYSTEM_NAMES = {"E1_rules": "E1 Rules only", "E2_single_llm": "E2 Single LLM", "E3_agents_no_verifier": "E3 Agents, no Verifier", "E4_full": "E4 Full system"}
+SYSTEM_ORDER = list(SYSTEM_NAMES)
+KEY_INFO = {
+    "real200": "200 real claims, labelled by people. This is the key that says how well a system does on real plan claims.",
+    "planted_100": "100 claims where an error was planted on purpose, so the right answer is known by construction.",
+    "key_300": "All 300 claims of the evaluation set.",
+}
+LABEL_ORDER = list(calc.LABELS)
+LABEL_NAME = {k: v[1] for k, v in ui.VERDICTS.items()}
+
+
+def nice(system: str) -> str:
+    return SYSTEM_NAMES.get(system, system)
+
+
+@st.cache_data(show_spinner=False)
+def _scores(gold: tuple, pred: tuple) -> dict:
+    return calc.system_scores(list(gold), list(pred))
+
+
+def latest_per_system(p: pd.DataFrame) -> pd.DataFrame:
+    return p[p["run_id"] == p.groupby("system")["run_id"].transform("max")]
+
+
+def _ordered(systems):
+    return sorted(systems, key=lambda s: (SYSTEM_ORDER.index(s) if s in SYSTEM_ORDER else 99, s))
+
+
+def status_strip(rm: pd.DataFrame, preds: pd.DataFrame):
+    names = set(rm["name"]) if not rm.empty else set()
+    planted_loaded = bool(((rm["kind"] == "karnataka") & rm["planted"] & (rm["verdicts"] > 0)).any()) if not rm.empty else False
+    items = [("Karnataka run (ka_normal)", "ka_normal" in names), ("Planted-error run on Karnataka", planted_loaded),
+             ("No-Verifier run (ka_noverifier)", "ka_noverifier" in names), ("300-claim evaluation, four systems", not preds.empty)]
+    html = "".join(f'<span class="ma-pill" style="margin:0 8px 6px 0;color:{ui.GREEN if ok else ui.SLATE};background:{ui.GREEN_BG if ok else ui.SLATE_BG}">'
+                   f'<i>{"✓" if ok else "–"}</i>{ui.esc(t)}: {"loaded" if ok else "not loaded"}</span>' for t, ok in items)
+    ui.md(f'<div style="margin:2px 0 6px">{html}</div>')
+
+
+def dot_chart(df: pd.DataFrame, metric: str, title: str):
+    d = df.assign(system_name=df["system"].map(nice))
+    order = [nice(s) for s in _ordered(df["system"])]
+    base = alt.Chart(d).encode(y=alt.Y("system_name:N", sort=order, title=None, axis=alt.Axis(labelLimit=260)))
+    rule = base.mark_rule(strokeWidth=3, color=ui.TEAL, opacity=0.55).encode(x=alt.X(f"{metric}_lo:Q", title=title, scale=alt.Scale(domain=[0, 1])), x2=f"{metric}_hi:Q")
+    pt = base.mark_point(filled=True, size=130, color=ui.NAVY, opacity=1).encode(
+        x=alt.X(f"{metric}:Q"), tooltip=[alt.Tooltip("system_name:N", title="System"), alt.Tooltip(f"{metric}:Q", title=title, format=".3f"),
+                                         alt.Tooltip(f"{metric}_lo:Q", title="95% CI low", format=".3f"), alt.Tooltip(f"{metric}_hi:Q", title="95% CI high", format=".3f")])
+    return (rule + pt).properties(height=ui.plot_h(46 * len(d)))
+
+
+def _ci(v, lo, hi, nd=3):
+    return f"{v:.{nd}f} ({lo:.{nd}f} to {hi:.{nd}f})"
+
+
+def tab_eval(ctx, preds: pd.DataFrame, rm: pd.DataFrame):
+    st_ = ctx.store
+    ui.note("This is a separate test set of 300 claims (200 real, 100 with a planted error). It is not the Karnataka run, and its numbers do not describe the Karnataka verdicts directly.")
+    if preds.empty:
+        ui.unavailable("four-system comparison", "No evaluation predictions are in the database, so no accuracy or macro-F1 can be shown.",
+                       "<code>python db/load.py --eval runs/30sep --keys data/p3_keys</code>")
+        return
+    preds = latest_per_system(preds)
+    keys = sorted(preds["key_name"].unique())
+    key = st.selectbox("Answer key", keys, index=keys.index("real200") if "real200" in keys else 0, key="ev_key")
+    ui.md(f'<div class="ma-section-sub">{ui.esc(KEY_INFO.get(key, "A subset of the evaluation set with its own answer labels."))}</div>')
+    k = preds[preds["key_name"] == key]
+
+    rows, plot = [], []
+    for system in _ordered(k["system"].unique()):
+        s = k[k["system"] == system].sort_values("eval_id")
+        sc = _scores(tuple(s["gold"]), tuple(s["pred"]))
+        rows.append({"System": nice(system), "Items": sc["n"], "Accuracy (95% CI)": _ci(sc["accuracy"], sc["accuracy_lo"], sc["accuracy_hi"]),
+                     "Macro-F1 (95% CI)": _ci(sc["macro_f1"], sc["macro_f1_lo"], sc["macro_f1_hi"]),
+                     "Abstained": sc["abstained"], "Accuracy when answering (%)": None if sc["selective_accuracy_pct"] is None else round(sc["selective_accuracy_pct"], 1),
+                     "Wrong and confident": f'{sc["wrong_confident"]} of {sc["answered"]}'})
+        plot.append({"system": system, **{x: sc[x] for x in ("accuracy", "accuracy_lo", "accuracy_hi", "macro_f1", "macro_f1_lo", "macro_f1_hi")}})
+    plot = pd.DataFrame(plot)
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        ui.show_chart(dot_chart(plot, "macro_f1", "Macro-F1 with 95% interval"))
+    with c2:
+        ui.show_chart(dot_chart(plot, "accuracy", "Accuracy with 95% interval"))
+    ui.show_df(pd.DataFrame(rows))
+    ui.md('<div class="ma-section-sub">Accuracy counts not enough evidence as an answer. Macro-F1 is the mean F1 over the labels present in the key, so a system cannot score well by '
+          'always giving the common label. Intervals are 95% percentile bootstraps over claims (2,000 resamples, seed 0), as in <code>p4_eval</code>. '
+          '<b>Wrong and confident</b> = answered supported or contradicted and was wrong. Small keys give wide intervals; read differences between systems with that in mind.</div>')
+    if key == "planted_100":
+        ui.note("On the planted key a high score shows that errors made on purpose can be found. It is not the accuracy on real plan claims; use the real200 key for that.", "warn")
+
+    with st.expander("Where the answers differ: confusion table for one system"):
+        sys_pick = st.selectbox("System", _ordered(k["system"].unique()), format_func=nice, key="ev_conf")
+        s = k[k["system"] == sys_pick]
+        ct = pd.crosstab(pd.Categorical(s["gold"], LABEL_ORDER), pd.Categorical(s["pred"], LABEL_ORDER), dropna=False)
+        ct.index = [LABEL_NAME[x] for x in LABEL_ORDER]
+        ct.columns = [LABEL_NAME[x] for x in LABEL_ORDER]
+        ct.index.name = "Answer key says"
+        st.dataframe(ct, **ui.STRETCH)
+        st.caption("Rows: the answer key. Columns: what the system said.")
+
+    # ------------------------------------------------------------------ planted errors, 300-claim set
+    ui.section("Planted errors caught", "Claims with a deliberately planted error. A system catches one when it answers contradicted.")
+    pc = st_.planted_catch()
+    pc = pc[pc["source"] == "p3_key"] if pc is not None and not pc.empty else pd.DataFrame()
+    if pc.empty:
+        ui.unavailable("planted-error detection", "No evaluation predictions on planted claims are loaded.", "<code>python db/load.py --eval runs/30sep --keys data/p3_keys</code>")
+    else:
+        ev_runs = rm[rm["kind"] == "eval"].sort_values("run_id")
+        latest = ev_runs.groupby("system").tail(1)
+        sysmap = dict(zip(latest["name"], latest["system"]))
+        pc = pc[pc["run_name"].isin(sysmap)].assign(system=lambda x: x["run_name"].map(sysmap))
+        pc["caught_pct"] = (100 * pc["caught_as_run"] / pc["n"]).round(1)
+        total = pc.groupby("system")[["n", "caught_as_run"]].sum().reset_index()
+        total["error_type"] = "All planted claims"
+        total["caught_pct"] = (100 * total["caught_as_run"] / total["n"]).round(1)
+        both = pd.concat([pc[["system", "error_type", "n", "caught_as_run", "caught_pct"]], total[["system", "error_type", "n", "caught_as_run", "caught_pct"]]])
+        both["System"] = both["system"].map(nice)
+        order = [nice(x) for x in _ordered(both["system"].unique())]
+        chart = alt.Chart(both).mark_bar(cornerRadiusEnd=3).encode(
+            y=alt.Y("error_type:N", title=None, sort=None), x=alt.X("caught_pct:Q", title="Caught (%)", scale=alt.Scale(domain=[0, 100])),
+            yOffset=alt.YOffset("System:N", sort=order),
+            color=alt.Color("System:N", title=None, sort=order, scale=alt.Scale(domain=order, range=[ui.SLATE, "#A9B8C2", ui.AMBER, ui.TEAL][:len(order)])),
+            tooltip=["System:N", "error_type:N", alt.Tooltip("caught_as_run:Q", title="Caught"), alt.Tooltip("n:Q", title="Planted"), alt.Tooltip("caught_pct:Q", title="Caught (%)")]
+        ).properties(height=ui.plot_h(max(160, 84 * both["error_type"].nunique())))
+        try:
+            ui.show_chart(chart)
+        except Exception:  # an older Altair without yOffset: the table below still shows everything
+            st.caption("Chart needs a newer Altair; the table below has the same numbers.")
+        wide = both.assign(cell=both["caught_as_run"].astype(int).astype(str) + " of " + both["n"].astype(int).astype(str) + " (" + both["caught_pct"].astype(str) + "%)")
+        wide = wide.pivot_table(index="error_type", columns="System", values="cell", aggfunc="first").reset_index().rename(columns={"error_type": "Error type"})
+        ui.show_df(wide[["Error type"] + [c for c in order if c in wide.columns]])
+        st.caption("Planted-error detection is not accuracy on real claims: the planted errors are made to be wrong in a particular, detectable way.")
+
+    # ------------------------------------------------------------------ verifier ablation on the 300-claim set
+    ui.section("Verifier ablation", "Same agents with and without the Verifier (E3 against E4), on the selected answer key.")
+    e3 = k[k["system"] == "E3_agents_no_verifier"].set_index("eval_id")
+    e4 = k[k["system"] == "E4_full"].set_index("eval_id")
+    if e3.empty or e4.empty:
+        ui.unavailable("Verifier ablation", "Needs both E3 (agents without Verifier) and E4 (full system) predictions on this key.")
+    else:
+        j = e3[["gold", "pred"]].join(e4[["pred"]], lsuffix="_e3", rsuffix="_e4", how="inner")
+        changed = j[j["pred_e3"] != j["pred_e4"]]
+        fixed = int(((j["pred_e3"] != j["gold"]) & (j["pred_e4"] == j["gold"])).sum())
+        broken = int(((j["pred_e3"] == j["gold"]) & (j["pred_e4"] != j["gold"])).sum())
+        ui.cards([{"label": "Items compared", "value": ui.fmt_int(len(j))}, {"label": "Labels changed by the Verifier", "value": ui.fmt_int(len(changed)),
+                  "sub": ui.fmt_pct(calc.share(len(changed), len(j)), 1) + " of items", "tone": "teal"},
+                  {"label": "Changed to the right answer", "value": ui.fmt_int(fixed), "tone": "green"},
+                  {"label": "Changed to a wrong answer", "value": ui.fmt_int(broken), "tone": "red"}])
+        if len(changed):
+            x = pd.crosstab(pd.Categorical(changed["pred_e3"], LABEL_ORDER).rename_categories(LABEL_NAME), pd.Categorical(changed["pred_e4"], LABEL_ORDER).rename_categories(LABEL_NAME), dropna=False)
+            x.index.name = "E3 said"
+            x.columns.name = "E4 said"
+            st.dataframe(x, **ui.STRETCH)
+        else:
+            st.caption("The Verifier changed no label on this key.")
+
+
+def tab_karnataka(ctx, rm: pd.DataFrame):
+    st_ = ctx.store
+    ui.section("Planted errors on the Karnataka plans", "The same plans with errors planted in their text, run through the full system.")
+    pc = st_.planted_catch()
+    pc = pc[pc["source"] == "diff"] if pc is not None and not pc.empty else pd.DataFrame()
+    if pc.empty:
+        ui.unavailable("planted errors on Karnataka", "No planted-version Karnataka run is loaded, so there is nothing to count.",
+                       "<code>python db/load.py --run ka_planted runs/ka_planted</code> after that run has finished")
+    else:
+        pc = pc.assign(caught_pct=(100 * pc["caught_as_run"] / pc["n"]).round(1), caught_code_final_pct=(100 * pc["caught_code_final"] / pc["n"]).round(1))
+        tab = pc.rename(columns={"run_name": "Run", "error_type": "Error type", "n": "Planted", "caught_as_run": "Caught", "caught_pct": "Caught (%)",
+                                 "caught_code_final": "Caught if code rule decided", "caught_code_final_pct": "Caught if code rule decided (%)", "no_verdict": "No verdict"})
+        ui.show_df(tab[["Run", "Error type", "Planted", "Caught", "Caught (%)", "Caught if code rule decided", "Caught if code rule decided (%)", "No verdict"]])
+        st.caption("Caught = the planted claim got a contradicted verdict. 'No verdict' means the claim never reached the agents.")
+
+    ui.section("Verifier effect on Karnataka", "ka_normal (with the Verifier) against ka_noverifier, claim by claim.")
+    ve = st_.verifier_effect()
+    if ve is None or ve.empty:
+        ui.unavailable("Verifier effect", "Both ka_normal and ka_noverifier are needed, and the second is not loaded.",
+                       "<code>python db/load.py --run ka_noverifier runs/ka_noverifier</code> after that run has finished")
+    else:
+        n, diff = len(ve), int(ve["differs"].sum())
+        ui.cards([{"label": "Verdicts compared", "value": ui.fmt_int(n)}, {"label": "Label changed by the Verifier", "value": ui.fmt_int(diff),
+                  "sub": ui.fmt_pct(calc.share(diff, n), 1) + " of verdicts", "tone": "teal"}])
+        both = ve.dropna(subset=["label_with_verifier", "label_no_verifier"])
+        if len(both) < n:
+            k = n - len(both)
+            ui.note(f"{k} {'verdict is' if k == 1 else 'verdicts are'} in only one of the two runs (for example a district not yet loaded in both) and left out of the table.", "warn")
+        x = pd.crosstab(both["label_no_verifier"].map(ui.verdict_text), both["label_with_verifier"].map(ui.verdict_text))
+        x.columns = [f"With Verifier: {c}" for c in x.columns]
+        x.index.name = "Without Verifier"
+        ui.show_df(x.reset_index())
+        if diff:
+            ch = st_.verifier_changes()
+            if ch is not None and not ch.empty:
+                tab = pd.DataFrame({"With Verifier": ch["label_with_verifier"].map(lambda v: ui.verdict_text(v) if isinstance(v, str) else "no verdict"),
+                                    "Without Verifier": ch["label_no_verifier"].map(lambda v: ui.verdict_text(v) if isinstance(v, str) else "no verdict"),
+                                    "Claim type": ch["claim_type"], "Claim": ch["statement"], "Page": ch["page"]})
+                ui.show_df(tab)
+        st.caption("A change shows what the Verifier does, not whether it was right: there is no human label for the Karnataka claims.")
+
+
+def tab_runs(ctx, rm: pd.DataFrame):
+    if rm is None or rm.empty:
+        ui.unavailable("run settings", "No runs are loaded.", "<code>python db/load.py --run ka_normal runs/ka_normal</code>")
+        return
+    t = rm.copy()
+    for c in ("started_at", "loaded_at"):
+        t[c] = pd.to_datetime(t[c], errors="coerce").dt.strftime("%d %b %Y %H:%M")
+    t["rules_hash"] = t["rules_hash"].map(lambda h: h[:10] if isinstance(h, str) else h)
+    tab = t[["name", "kind", "system", "planted", "verifier", "model", "verdicts", "disputed", "llm_calls", "input_tokens", "output_tokens", "verdict_hours",
+             "started_at", "loaded_at", "rules_hash"]]
+    tab.columns = ["Run", "Kind", "System", "Planted version", "Verifier", "Model", "Verdicts", "Disputed", "LLM calls", "Input tokens", "Output tokens",
+                   "Verdict hours", "Started", "Loaded", "Rules hash"]
+    ui.show_df(tab)
+    st.caption("Verdicts are counted per claim and crop. Evaluation runs store predictions rather than verdicts, so their verdict count is 0.")
+    pick = st.selectbox("Prompt versions and notes for a run", list(rm["name"]), key="ev_run")
+    r = rm[rm["name"] == pick].iloc[0]
+    pv = ui.parse_json(r["prompt_versions"])
+    if pv:
+        st.json(pv, expanded=False)
+    else:
+        st.caption("No prompt versions stored for this run.")
+    if isinstance(r["notes"], str) and r["notes"].strip():
+        ui.note(ui.esc(r["notes"]))
+
+
+def render(ctx):
+    st_ = ctx.store
+    ui.header("Model Evaluation", "How the four systems compare on a 300-claim test set, what the Verifier changes, and how each run was set up.")
+    rm = st_.run_meta()
+    preds = st_.eval_predictions()
+    preds = preds if preds is not None else pd.DataFrame()
+    status_strip(rm if rm is not None else pd.DataFrame(), preds)
+    t1, t2, t3 = st.tabs(["300-claim evaluation", "Karnataka run checks", "Runs and settings"])
+    with t1:
+        tab_eval(ctx, preds, rm if rm is not None else pd.DataFrame())
+    with t2:
+        tab_karnataka(ctx, rm if rm is not None else pd.DataFrame())
+    with t3:
+        tab_runs(ctx, rm)

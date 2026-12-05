@@ -1,0 +1,39 @@
+# run output, data, logs: never in git (see data/README.md for where the data comes from)
+outputs*/
+runs/
+results/
+data/*
+!data/README.md
+!data/district_crosswalk.csv
+*.zip
+*.log
+*.bak*
+FROZEN.txt
+FROZEN_dryrun.txt
+p4_tmp/
+p4_work/
+p5_handoff/
+
+# secrets and environments
+.env
+.env.*
+*.pem
+*.key
+.venv/
+.venv_db/
+venv/
+
+# python / tools
+__pycache__/
+*.pyc
+.pytest_cache/
+.streamlit/secrets.toml
+cache/
+*.tmp
+
+# hand labels and their key (scoring only, never in git)
+label_karnataka_*.html
+labels_karnataka_*.csv
+labelling_key_PRIVATE*.csv
+adjudicated*.csv
+final_labels*.csv

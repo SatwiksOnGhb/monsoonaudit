@@ -1,0 +1,29 @@
+# Any OpenAI-compatible API. Default: Ollama (free, no daily limit).
+
+# --- Ollama ---
+# Testing / prompt checks:  ollama pull qwen3:8b    (fits in 8 GB VRAM, RTX 5070 laptop)
+# Final runs + final prompt tuning + freeze:  ollama pull qwen3:14b
+#   (~9 GB: on an 8 GB laptop GPU it spills to CPU and is much slower; fits easily on a 5090)
+# Context window: set OLLAMA_CONTEXT_LENGTH=8192 before starting Ollama (default silently cuts prompts).
+# Using a friend's machine over Tailscale: base_url: http://<their-tailscale-ip>:11434/v1
+model: qwen3:14b
+base_url: http://localhost:11434/v1
+api_key_env: NONE
+timeout: 600
+max_retries: 1
+no_think: true          # Qwen3: skip the slow <think> section (it is also stripped from replies)
+
+# --- Groq (cloud), if the team pays (~$11 for everything) ---
+# model: openai/gpt-oss-120b
+# base_url: https://api.groq.com/openai/v1
+# api_key_env: GROQ_API_KEY
+# timeout: 120
+# max_retries: 4
+# no_think: false
+
+temperature: 0
+max_tokens: 1500
+sleep_between_calls: 0
+
+price_in_per_million: 0
+price_out_per_million: 0
