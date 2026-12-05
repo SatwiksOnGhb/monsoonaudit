@@ -359,6 +359,46 @@ def load_eval(cur, run_dir: Path, keys_dir: Path):
     print(f"eval: {len(items)} items, {n_keys} answer-key rows, {n_pred} predictions")
 
 
+def _nums(text) -> list[float]:
+    """'[0.43, 0.67]' -> [0.43, 0.67]."""
+    return [float(x) for x in re.findall(r"-?\d+\.?\d*", text or "")]
+
+
+def parse_karnataka_labels(folder: Path):
+    """(items, scores, by_type) rows from the folder written by scoring/p5_karnataka_labels.py."""
+    folder = Path(folder)
+    items = [(r["item_id"], r.get("claim_id"), r.get("rule_type"), LABELS[r["label"]], r.get("basis"), to_int(r.get("n_labellers")))
+             for r in read_csv(folder / "final_labels.csv")]
+    scores = []
+    for seq, r in enumerate(read_csv(folder / "system_scores.csv"), start=1):
+        a, b = (_nums(r.get("accuracy_ci")) + [None, None])[:2], (_nums(r.get("answered_only_ci")) + [None, None])[:2]
+        scores.append((seq, r["system"], to_int(r["n_claims"]), to_num(r["accuracy"]), a[0], a[1], to_num(r.get("macro_f1")),
+                       to_int(r.get("answered")), to_num(r.get("coverage")), to_int(r.get("answered_correct")),
+                       to_num(r.get("answered_only_accuracy")), b[0], b[1], to_int(r.get("wrong_confident")),
+                       to_int(r.get("abstained_but_gold_had_answer"))))
+    by_type = []
+    p = folder / "scores_by_claim_type.csv"
+    if p.exists():
+        by_type = [(r["rule_type"], r["system"], to_int(r["n"]), to_num(r["accuracy"]), to_int(r.get("answered")),
+                    to_num(r.get("answered_only_accuracy"))) for r in read_csv(p)]
+    return items, scores, by_type
+
+
+def load_karnataka_labels(cur, folder: Path):
+    from psycopg2.extras import execute_values
+
+    items, scores, by_type = parse_karnataka_labels(folder)
+    for t in ("karnataka_label_by_type", "karnataka_label_score", "karnataka_label_item"):
+        cur.execute(f"DELETE FROM {t}")
+    execute_values(cur, "INSERT INTO karnataka_label_item (item_id, claim_id, rule_type, label, basis, n_labellers) VALUES %s", items)
+    execute_values(cur, "INSERT INTO karnataka_label_score (seq, system, n_claims, accuracy, accuracy_lo, accuracy_hi, macro_f1, answered, "
+                        "coverage, answered_correct, answered_only_accuracy, answered_only_lo, answered_only_hi, wrong_confident, "
+                        "abstained_but_gold_had_answer) VALUES %s", scores)
+    if by_type:
+        execute_values(cur, "INSERT INTO karnataka_label_by_type (rule_type, system, n, accuracy, answered, answered_only_accuracy) VALUES %s", by_type)
+    print(f"karnataka hand labels: {len(items)} labelled claims, {len(scores)} systems, {len(by_type)} by-type rows")
+
+
 # ----------------------------------------------------------------------------- dry run
 def dry_run(a):
     if a.alias and a.p1:
@@ -378,6 +418,9 @@ def dry_run(a):
         v, res, calls = parse_run(Path(root), system, planted)
         ev = sum(len(x.get("evidence") or []) for x in v)
         print(f"run {name}: {len(v)} verdicts, {ev} evidence rows, {len(res)} districts, {len(calls)} LLM calls")
+    if a.karnataka_labels:
+        items, scores, by_type = parse_karnataka_labels(Path(a.karnataka_labels))
+        print(f"karnataka hand labels: {len(items)} labelled claims, {len(scores)} systems, {len(by_type)} by-type rows")
     if a.eval:
         preds = read_csv(Path(a.eval) / "predictions.csv")
         cf = eval_code_final(Path(a.eval) / "E4/eval/verdicts_agents.jsonl")
@@ -404,6 +447,7 @@ def main(argv=None):
                     help="Karnataka run folder, e.g. --run ka_normal runs/ka_normal (names with 'planted' / 'noverifier' pick the system)")
     ap.add_argument("--eval", help="evaluation run folder with predictions.csv, e.g. runs/30sep")
     ap.add_argument("--keys", help="folder with the P3 answer keys and eval_set_draft.csv")
+    ap.add_argument("--karnataka-labels", help="folder written by scoring/p5_karnataka_labels.py (final_labels.csv, system_scores.csv, ...)")
     ap.add_argument("--dry-run", action="store_true", help="parse the files and print row counts, no database")
     a = ap.parse_args(argv)
     if a.dry_run:
@@ -426,6 +470,8 @@ def main(argv=None):
                 if not a.keys:
                     sys.exit("--eval needs --keys")
                 load_eval(cur, Path(a.eval), Path(a.keys))
+            if a.karnataka_labels:
+                load_karnataka_labels(cur, Path(a.karnataka_labels))
     finally:
         con.close()
 

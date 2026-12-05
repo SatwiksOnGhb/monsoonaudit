@@ -125,3 +125,21 @@ def test_model_evaluation_with_results(monkeypatch):
     text = " ".join(m.value for m in at.markdown)
     assert "Planted errors caught" in text or any("Planted errors caught" in s.value for s in at.markdown)
     assert any("Macro-F1" in str(df.value.columns.tolist()) or "Macro-F1 (95% CI)" in df.value.columns for df in at.dataframe)
+
+
+def test_karnataka_accuracy_empty_state(monkeypatch):
+    at = run_app(monkeypatch)                                   # no hand labels loaded
+    goto(at, "Model Evaluation")
+    text = " ".join(m.value for m in at.markdown)
+    assert "Not available: Karnataka accuracy" in text
+    assert "Karnataka hand labels: not loaded" in text
+
+
+def test_karnataka_accuracy_with_labels(monkeypatch):
+    at = run_app(monkeypatch, labels=True)
+    goto(at, "Model Evaluation")
+    text = " ".join(m.value for m in at.markdown)
+    assert "Not available: Karnataka accuracy" not in text
+    assert "Karnataka hand labels: loaded" in text
+    assert "one person" in text                                  # single-labeller warning
+    assert any("Accuracy (95% CI)" in df.value.columns for df in at.dataframe)

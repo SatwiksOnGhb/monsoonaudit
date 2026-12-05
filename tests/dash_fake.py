@@ -17,7 +17,7 @@ def square(x, y, s=0.8):
     return {"type": "Polygon", "coordinates": [[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]]}
 
 
-def make_store(empty_results: bool = False, no_runs: bool = False, partial: bool = True):
+def make_store(empty_results: bool = False, no_runs: bool = False, partial: bool = True, labels: bool = False):
     s = types.ModuleType("store")
     rng = np.random.default_rng(1)
 
@@ -154,4 +154,16 @@ def make_store(empty_results: bool = False, no_runs: bool = False, partial: bool
     s.run_summary = lambda: rm.copy()
     s.eval_accuracy = lambda: pd.DataFrame(columns=["system", "key_name", "n", "correct", "accuracy_pct", "abstained", "wrong_confident"])
     s.district_map = lambda run_id: dt.copy()
+    cols = ["system", "n_claims", "accuracy", "accuracy_lo", "accuracy_hi", "macro_f1", "answered", "coverage", "answered_correct",
+            "answered_only_accuracy", "answered_only_lo", "answered_only_hi", "wrong_confident", "abstained_but_gold_had_answer"]
+    kl = pd.DataFrame([["Full system (code check final)", 60, 0.78, 0.66, 0.88, 0.77, 23, 0.38, 20, 0.87, 0.66, 0.97, 3, 10],
+                       ["Agents without Verifier", 60, 0.43, 0.31, 0.57, 0.43, 49, 0.82, 18, 0.37, 0.23, 0.52, 31, 3]], columns=cols)
+    kli = pd.DataFrame({"label": ["supported"] * 15 + ["contradicted"] * 15 + ["not_enough_evidence"] * 30, "basis": ["single"] * 60,
+                        "n_labellers": [1] * 60, "rule_type": ["crop_area"] * 60})
+    klt = pd.DataFrame({"rule_type": ["crop_area"] * 2, "system": ["Full system (code check final)", "Agents without Verifier"], "n": [60, 60],
+                        "accuracy": [0.78, 0.43], "answered": [23, 49], "answered_only_accuracy": [0.87, 0.37]})
+    if labels:
+        s.karnataka_label_scores, s.karnataka_label_items, s.karnataka_label_by_type = (lambda: kl.copy()), (lambda: kli.copy()), (lambda: klt.copy())
+    else:
+        s.karnataka_label_scores, s.karnataka_label_items, s.karnataka_label_by_type = (lambda: kl.iloc[0:0]), (lambda: kli.iloc[0:0]), (lambda: klt.iloc[0:0])
     return s

@@ -39,11 +39,12 @@ def _ordered(systems):
     return sorted(systems, key=lambda s: (SYSTEM_ORDER.index(s) if s in SYSTEM_ORDER else 99, s))
 
 
-def status_strip(rm: pd.DataFrame, preds: pd.DataFrame):
+def status_strip(rm: pd.DataFrame, preds: pd.DataFrame, labels_loaded: bool = False):
     names = set(rm["name"]) if not rm.empty else set()
     planted_loaded = bool(((rm["kind"] == "karnataka") & rm["planted"] & (rm["verdicts"] > 0)).any()) if not rm.empty else False
     items = [("Karnataka run (ka_normal)", "ka_normal" in names), ("Planted-error run on Karnataka", planted_loaded),
-             ("No-Verifier run (ka_noverifier)", "ka_noverifier" in names), ("300-claim evaluation, four systems", not preds.empty)]
+             ("No-Verifier run (ka_noverifier)", "ka_noverifier" in names), ("300-claim evaluation, four systems", not preds.empty),
+             ("Karnataka hand labels", labels_loaded)]
     html = "".join(f'<span class="ma-pill" style="margin:0 8px 6px 0;color:{ui.GREEN if ok else ui.SLATE};background:{ui.GREEN_BG if ok else ui.SLATE_BG}">'
                    f'<i>{"✓" if ok else "–"}</i>{ui.esc(t)}: {"loaded" if ok else "not loaded"}</span>' for t, ok in items)
     ui.md(f'<div style="margin:2px 0 6px">{html}</div>')
@@ -205,7 +206,66 @@ def tab_karnataka(ctx, rm: pd.DataFrame):
                                     "Without Verifier": ch["label_no_verifier"].map(lambda v: ui.verdict_text(v) if isinstance(v, str) else "no verdict"),
                                     "Claim type": ch["claim_type"], "Claim": ch["statement"], "Page": ch["page"]})
                 ui.show_df(tab)
-        st.caption("A change shows what the Verifier does, not whether it was right: there is no human label for the Karnataka claims.")
+        st.caption("A change shows what the Verifier does, not whether it was right. Accuracy against hand labels is on the 'Karnataka accuracy' tab.")
+
+
+KA_SYSTEM_NOTE = {"Full system (code check final)": "the full system, with the code rule's answer used where the Judge and the rule disagreed",
+                  "Full system (as the run wrote it)": "the full system exactly as the run wrote it",
+                  "Code rules only": "the code rules alone, no language model",
+                  "Agents without Verifier": "the agents without the Verifier"}
+
+
+def _ka_chart(sc: pd.DataFrame):
+    d = sc.assign(system_name=sc["system"])
+    order = list(d["system_name"])
+    base = alt.Chart(d).encode(y=alt.Y("system_name:N", sort=order, title=None, axis=alt.Axis(labelLimit=260)))
+    rule = base.mark_rule(strokeWidth=3, color=ui.TEAL, opacity=0.55).encode(x=alt.X("accuracy_lo:Q", title="Accuracy on hand-labelled Karnataka claims", scale=alt.Scale(domain=[0, 1])), x2="accuracy_hi:Q")
+    pt = base.mark_point(filled=True, size=130, color=ui.NAVY, opacity=1).encode(
+        x="accuracy:Q", tooltip=[alt.Tooltip("system_name:N", title="System"), alt.Tooltip("accuracy:Q", title="Accuracy", format=".3f"),
+                                 alt.Tooltip("accuracy_lo:Q", title="95% CI low", format=".3f"), alt.Tooltip("accuracy_hi:Q", title="95% CI high", format=".3f")])
+    return (rule + pt).properties(height=ui.plot_h(46 * len(d)))
+
+
+def tab_ka_accuracy(ctx):
+    st_ = ctx.store
+    ui.section("Accuracy on Karnataka claims", "How often each system agrees with a person who read the plan, on a sample of real Karnataka claims.")
+    sc = st_.karnataka_label_scores()
+    if sc is None or sc.empty:
+        ui.unavailable("Karnataka accuracy", "No hand labels are loaded yet, so the dashboard cannot say how often the systems are right on Karnataka claims. "
+                       "The runs and the planted-error counts do not measure that.",
+                       "<code>python db/load.py --karnataka-labels &lt;scored folder&gt;</code> once the labels have been collected and scored "
+                       "(<code>scoring/p5_karnataka_labels.py</code>)")
+        return
+    items = st_.karnataka_label_items()
+    n = int(sc["n_claims"].max())
+    counts = items["label"].value_counts() if items is not None and not items.empty else pd.Series(dtype=int)
+    single = bool(items is not None and not items.empty and (items["basis"] == "single").all())
+    ui.cards([{"label": "Claims labelled by a person", "value": ui.fmt_int(n), "sub": "sampled by claim type, not by any verdict", "tone": "teal"},
+              {"label": "Supported", "value": ui.fmt_int(counts.get("supported", 0))},
+              {"label": "Contradicted", "value": ui.fmt_int(counts.get("contradicted", 0))},
+              {"label": "Not enough evidence", "value": ui.fmt_int(counts.get("not_enough_evidence", 0))}])
+    if single:
+        ui.note("Each claim was labelled by one person, so there is no agreement figure and no second opinion. "
+                f"With {n} claims the 95% interval is about plus or minus 13 points at 50% accuracy, so small differences between systems mean little.", "warn")
+    chart = sc.assign(accuracy=sc["accuracy"].astype(float), accuracy_lo=sc["accuracy_lo"].astype(float), accuracy_hi=sc["accuracy_hi"].astype(float))
+    st.altair_chart(_ka_chart(chart), use_container_width=True)
+    tab = pd.DataFrame({"System": sc["system"],
+                        "Accuracy (95% CI)": [_ci(a, lo, hi, 2) if pd.notna(a) else "n/a" for a, lo, hi in zip(sc["accuracy"], sc["accuracy_lo"], sc["accuracy_hi"])],
+                        "Answered": sc["answered"], "Coverage": sc["coverage"].map(lambda x: ui.fmt_pct(100 * x, 0)),
+                        "Accuracy when answered (95% CI)": [_ci(a, lo, hi, 2) if pd.notna(a) else "n/a"
+                                                           for a, lo, hi in zip(sc["answered_only_accuracy"], sc["answered_only_lo"], sc["answered_only_hi"])],
+                        "Wrong and confident": sc["wrong_confident"], "Abstained, person had an answer": sc["abstained_but_gold_had_answer"],
+                        "Macro-F1": sc["macro_f1"].round(3)})
+    ui.show_df(tab)
+    st.caption("Accuracy counts 'not enough evidence' as an answer when the person also said so. 'Wrong and confident' = the system said supported or "
+               "contradicted and the person said something else. Each claim is one row; a claim naming several crops is rolled up (contradicted if any crop is).")
+    bt = st_.karnataka_label_by_type()
+    if bt is not None and not bt.empty:
+        with st.expander("By claim type (small groups: descriptive only)"):
+            keep = bt[bt["system"] == sc["system"].iloc[0]]
+            wide = bt.pivot_table(index="rule_type", columns="system", values="accuracy", aggfunc="first")
+            wide.insert(0, "Claims", keep.set_index("rule_type")["n"])
+            ui.show_df(wide.reset_index().rename(columns={"rule_type": "Claim type"}))
 
 
 def tab_runs(ctx, rm: pd.DataFrame):
@@ -239,11 +299,14 @@ def render(ctx):
     rm = st_.run_meta()
     preds = st_.eval_predictions()
     preds = preds if preds is not None else pd.DataFrame()
-    status_strip(rm if rm is not None else pd.DataFrame(), preds)
-    t1, t2, t3 = st.tabs(["300-claim evaluation", "Karnataka run checks", "Runs and settings"])
+    ka_scores = st_.karnataka_label_scores()
+    status_strip(rm if rm is not None else pd.DataFrame(), preds, labels_loaded=ka_scores is not None and not ka_scores.empty)
+    t1, t2, t4, t3 = st.tabs(["300-claim evaluation", "Karnataka run checks", "Karnataka accuracy", "Runs and settings"])
     with t1:
         tab_eval(ctx, preds, rm if rm is not None else pd.DataFrame())
     with t2:
         tab_karnataka(ctx, rm if rm is not None else pd.DataFrame())
+    with t4:
+        tab_ka_accuracy(ctx)
     with t3:
         tab_runs(ctx, rm)

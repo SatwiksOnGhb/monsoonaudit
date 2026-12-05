@@ -9,7 +9,7 @@ FILES = sorted(SCHEMA.glob("*.sql"))
 
 
 def test_schema_files_exist_in_order():
-    assert [f.name[:2] for f in FILES] == ["00", "01", "02", "03", "04", "05"]
+    assert [f.name[:2] for f in FILES] == ["00", "01", "02", "03", "04", "05", "06"]
 
 
 @pytest.mark.parametrize("f", FILES, ids=lambda f: f.name)
@@ -21,7 +21,8 @@ def test_expected_objects_are_defined():
     sql = "\n".join(f.read_text(encoding="utf-8") for f in FILES)
     for t in ("districts", "crop_records", "daily_rainfall", "daily_temperature", "annual_climate_indicators",
               "rainfall_xagg_grid_cells", "baseline_plans", "district_alias", "claim", "planted_error", "run", "verdict", "evidence",
-              "district_result", "draft_update", "llm_call", "eval_item", "answer_key", "eval_prediction"):
+              "district_result", "draft_update", "llm_call", "eval_item", "answer_key", "eval_prediction",
+              "karnataka_label_item", "karnataka_label_score", "karnataka_label_by_type"):
         assert f"TABLE IF NOT EXISTS {t} " in sql or f"TABLE IF NOT EXISTS {t}\n" in sql, t
     for v in ("v_district_map", "v_claim_detail", "v_run_summary", "v_planted_catch", "v_eval_accuracy", "v_verifier_effect"):
         assert f"VIEW {v} " in sql, v

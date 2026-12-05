@@ -119,6 +119,39 @@ def planted_catch() -> pd.DataFrame:
                 FROM v_planted_catch ORDER BY source, run_name, error_type""")
 
 
+def _q_or_empty(sql: str, columns: list[str]) -> pd.DataFrame:
+    """Like q(), but an empty table with these columns when the table does not exist yet (database set up before db/schema/06)."""
+    import psycopg2
+
+    try:
+        return q(sql)
+    except psycopg2.errors.UndefinedTable:
+        return pd.DataFrame(columns=columns)
+
+
+@st.cache_data(ttl=300)
+def karnataka_label_scores() -> pd.DataFrame:
+    """Accuracy of each Karnataka system against the hand labels (one row per system; empty until labels are loaded)."""
+    return _q_or_empty("""SELECT system, n_claims, accuracy, accuracy_lo, accuracy_hi, macro_f1, answered, coverage, answered_correct,
+                                 answered_only_accuracy, answered_only_lo, answered_only_hi, wrong_confident, abstained_but_gold_had_answer
+                          FROM karnataka_label_score ORDER BY seq""",
+                        ["system", "n_claims", "accuracy", "accuracy_lo", "accuracy_hi", "macro_f1", "answered", "coverage", "answered_correct",
+                         "answered_only_accuracy", "answered_only_lo", "answered_only_hi", "wrong_confident", "abstained_but_gold_had_answer"])
+
+
+@st.cache_data(ttl=300)
+def karnataka_label_by_type() -> pd.DataFrame:
+    return _q_or_empty("SELECT rule_type, system, n, accuracy, answered, answered_only_accuracy FROM karnataka_label_by_type ORDER BY rule_type, system",
+                       ["rule_type", "system", "n", "accuracy", "answered", "answered_only_accuracy"])
+
+
+@st.cache_data(ttl=300)
+def karnataka_label_items() -> pd.DataFrame:
+    """The hand labels themselves (final label per claim): how many, which labels, one labeller or two."""
+    return _q_or_empty("SELECT label, basis, n_labellers, rule_type FROM karnataka_label_item",
+                       ["label", "basis", "n_labellers", "rule_type"])
+
+
 @st.cache_data(ttl=300)
 def verifier_effect() -> pd.DataFrame:
     return q("""SELECT claim_id, crop_variant, census_code_2011, label_with_verifier, label_no_verifier, differs
