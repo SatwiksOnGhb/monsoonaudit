@@ -37,7 +37,7 @@ if errorlevel 1 goto fail
 if errorlevel 1 goto fail
 
 echo [4/5] Loading the data (a few minutes) ...
-.venv_db\Scripts\python.exe db\load.py --schema --p1 data\p1 --alias data\district_crosswalk.csv --claims ..\person4_agents\data\processed --run ka_normal ..\person4_agents\runs\ka_normal --run ka_planted ..\person4_agents\runs\ka_planted --run ka_noverifier ..\person4_agents\runs\ka_noverifier >> %LOG% 2>&1
+.venv_db\Scripts\python.exe db\load.py --schema --p1 data\p1 --alias data\district_crosswalk.csv --claims ..\person4_agents\data\processed --run ka_normal ..\person4_agents\runs\ka_normal --run ka_planted ..\person4_agents\runs\ka_planted --run ka_noverifier ..\person4_agents\runs\ka_noverifier --eval ..\person4_agents\runs\30sep --keys ..\p5_scoring\p3_keys >> %LOG% 2>&1
 if errorlevel 1 goto fail
 if exist ..\p5_scoring\karnataka_labels_scored\system_scores.csv .venv_db\Scripts\python.exe db\load.py --karnataka-labels ..\p5_scoring\karnataka_labels_scored >> %LOG% 2>&1
 if errorlevel 1 goto fail
