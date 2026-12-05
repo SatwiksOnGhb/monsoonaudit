@@ -87,9 +87,21 @@ def main(argv=None):
     # ---- 1. planted errors ----
     if vp:
         pl = planted_claims(codes)
-        pl["label_run"] = pl["claim_id"].map(lambda c: vp[c]["label"] if c in vp else None)
-        pl["label_code_final"] = pl["claim_id"].map(lambda c: code_final(vp[c]) if c in vp else None)
-        pl["verifier"] = pl["claim_id"].map(lambda c: vp[c].get("verifier") if c in vp else None)
+        # A claim naming several crops has one verdict per crop (ids end in "~Crop"). Roll them up to the claim, same rule as the
+        # 300-claim evaluation: contradicted if any verdict is, supported if all are, else not_enough_evidence.
+        by_claim: dict[str, list] = {}
+        for vid, v in vp.items():
+            by_claim.setdefault(vid.split("~")[0], []).append(v)
+
+        def roll(vs, label_of):
+            labs = [label_of(v) for v in vs]
+            return "contradicted" if "contradicted" in labs else ("supported" if all(x == "supported" for x in labs) else "not_enough_evidence")
+
+        pl["label_run"] = pl["claim_id"].map(lambda c: roll(by_claim[c], lambda v: v["label"]) if c in by_claim else None)
+        pl["label_code_final"] = pl["claim_id"].map(lambda c: roll(by_claim[c], code_final) if c in by_claim else None)
+        pl["verifier"] = pl["claim_id"].map(lambda c: ("disputed" if any(v.get("verifier") == "disputed" for v in by_claim[c])
+                                                       else by_claim[c][0].get("verifier")) if c in by_claim else None)
+        pl["n_crop_verdicts"] = pl["claim_id"].map(lambda c: len(by_claim.get(c, [])))
         miss = pl["label_run"].isna().sum()
         pl = pl[pl["label_run"].notna()].copy()
         pl["caught_run"] = pl["label_run"] == "contradicted"
@@ -107,7 +119,7 @@ def main(argv=None):
         bt.to_csv(out / "planted_catch_by_error_type.csv")
         pl.groupby("district").apply(agg).to_csv(out / "planted_catch_by_district.csv")
         bt.attrs["without_verdict"] = int(miss)
-        (out / "planted_not_checked.txt").write_text(f"{miss} planted claims have no verdict (not checkable by the rules or not run)\n")
+        (out / "planted_not_checked.txt").write_text(f"{miss} planted claims have no verdict\n")
         print(f"planted claims scored {len(pl)} ({miss} without a verdict)\n", bt.to_string())
 
         fig, ax = plt.subplots(figsize=(6.5, 3.4))
