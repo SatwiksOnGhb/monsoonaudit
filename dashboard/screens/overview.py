@@ -1,6 +1,9 @@
 """Overview: the whole state at a glance. Counts, a clickable district map, audit coverage and the run this view is based on."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import folium
 import pandas as pd
 import streamlit as st
@@ -24,6 +27,23 @@ METRIC_HELP = {
     "contradicted_pct": "Contradicted verdicts as a share of all verdicts in the district, including not-enough-evidence ones.",
     "rainfall_change_pct": "Mean June-September rainfall 2011-2025 compared with 1981-2010. This comes from rainfall data only, not from the audit.",
 }
+
+
+NO_PLAN_FILE = Path(__file__).resolve().parents[1] / "assets" / "bengaluru_urban_outline.geojson"
+NO_PLAN_NOTE = ("Bengaluru Urban (dashed outline) has no ICAR-CRIDA plan, so it is not audited and not counted. "
+                "Its outline is approximate: the boundary file has no shape for it, so it is drawn as the gap between its neighbours.")
+
+
+def _no_plan_features() -> list[dict]:
+    """The approximate Bengaluru Urban outline (made by scripts/make_bengaluru_urban_outline.py). Empty if the file is missing."""
+    try:
+        feats = json.loads(NO_PLAN_FILE.read_text(encoding="utf-8"))["features"]
+    except (OSError, ValueError, KeyError):
+        return []
+    return [{"type": "Feature", "geometry": ft["geometry"],
+             "properties": {"code": None, "name": "Bengaluru Urban (no plan, outline approximate)", "fill": "#DCE2E4", "sel": False,
+                            "in_run": False, "no_plan": True, "t_metric": "no plan", "t_fresh": "-", "t_conf": "-",
+                            "t_claims": "-", "t_verd": "-"}} for ft in feats]
 
 
 def _scale(metric: str, values: pd.Series):
@@ -70,6 +90,7 @@ def build_map(shapes: dict, dt: pd.DataFrame, metric: str, sel_code):
         feats.append({"type": "Feature", "geometry": ft["geometry"],
                       "properties": {"code": code, "name": name, "fill": fill, "sel": code == sel_code, "in_run": in_run,
                                      "t_metric": t_metric, "t_fresh": t_fresh, "t_conf": t_conf, "t_claims": t_claims, "t_verd": t_verd}})
+    feats += _no_plan_features()
     m = folium.Map(location=[14.8, 76.2], zoom_start=7, tiles=None, scrollWheelZoom=False, attribution_control=False, zoom_control=True)
     m.get_root().header.add_child(folium.Element(f"<style>.leaflet-container{{background:#E8EEEE;font-family:Inter,'Segoe UI',system-ui,sans-serif}}"
                                                  f".leaflet-tooltip{{border-radius:8px;border:1px solid #D3DBDD;box-shadow:0 2px 8px rgba(14,43,61,.18);color:#1B2A33}}</style>"))
@@ -78,10 +99,12 @@ def build_map(shapes: dict, dt: pd.DataFrame, metric: str, sel_code):
     aliases = ["District", spec["label"], "Freshness", "Confidence", "Claims", "Verdicts"]
     layer = folium.GeoJson(
         {"type": "FeatureCollection", "features": feats},
-        style_function=lambda ft: {"fillColor": ft["properties"]["fill"], "fillOpacity": 0.92,
-                                   "color": ui.NAVY if ft["properties"]["sel"] else "#FFFFFF",
-                                   "weight": 3 if ft["properties"]["sel"] else 1.1,
-                                   "dashArray": None if ft["properties"]["in_run"] else "4 3"},
+        style_function=lambda ft: ({"fillColor": ft["properties"]["fill"], "fillOpacity": 0.9, "color": "#7B8A92", "weight": 1.3,
+                                    "dashArray": "3 3"} if ft["properties"].get("no_plan") else
+                                   {"fillColor": ft["properties"]["fill"], "fillOpacity": 0.92,
+                                    "color": ui.NAVY if ft["properties"]["sel"] else "#FFFFFF",
+                                    "weight": 3 if ft["properties"]["sel"] else 1.1,
+                                    "dashArray": None if ft["properties"]["in_run"] else "4 3"}),
         highlight_function=lambda ft: {"weight": 2.6, "color": ui.TEAL, "fillOpacity": 1.0},
         tooltip=folium.GeoJsonTooltip(fields=fields, aliases=aliases, sticky=True, labels=True,
                                       style="font-size:12.5px;padding:8px 10px;line-height:1.5"),
@@ -205,6 +228,8 @@ def render(ctx):
             else:
                 left_lab = spec["left"]
             ui.ramp(spec["stops"], left_lab, right_lab, mid)
+            if _no_plan_features():
+                ui.md(f'<div class="ma-section-sub">{ui.esc(NO_PLAN_NOTE)}</div>')
         opts = district_options(dt)
         ui.district_select(opts, key="ov_pick", label="Or choose a district", container=st)
         _coverage(ctx)
