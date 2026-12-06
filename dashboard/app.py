@@ -2,8 +2,8 @@
 
     streamlit run dashboard/app.py
 
-Needs the database (db/load.py) and the EL_DB_* environment variables. Six pages: Overview, District Explorer, Plan Audit,
-Rainfall Analytics, Crop Analytics, Model Evaluation. Every number comes from the database; a part that has no data says so.
+Needs the database (db/load.py) and the EL_DB_* environment variables. Seven pages: Overview, District Explorer, Plan Audit,
+Rainfall Analytics, Crop Analytics, Sowing Windows (Person 2's results), Model Evaluation. Every number comes from the database; a part that has no data says so.
 """
 import sys
 from pathlib import Path
@@ -15,13 +15,13 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).parent))
 import store  # noqa: E402
 import ui  # noqa: E402
-from screens import audit, crops, district, evaluation, overview, rainfall  # noqa: E402
+from screens import audit, crops, district, evaluation, overview, rainfall, sowing  # noqa: E402
 
 st.set_page_config(page_title="MonsoonAudit: Karnataka", page_icon="🌧️", layout="wide", initial_sidebar_state="expanded")
 ui.inject_css()
 
 PAGES = {"Overview": overview, "District Explorer": district, "Plan Audit": audit, "Rainfall Analytics": rainfall,
-         "Crop Analytics": crops, "Model Evaluation": evaluation}
+         "Crop Analytics": crops, "Sowing Windows": sowing, "Model Evaluation": evaluation}
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
@@ -61,7 +61,7 @@ if "sel_code" not in st.session_state and not dtable.empty:
 
 ctx = SimpleNamespace(store=store, run_id=run_id, run_name=run_name, info=info, dtable=dtable)
 
-if page != "Model Evaluation" and int(info["districts_in_run"]) < len(dtable):
+if page not in ("Model Evaluation", "Sowing Windows") and int(info["districts_in_run"]) < len(dtable):
     ui.note(f"This run covers {int(info['districts_in_run'])} of {len(dtable)} district plans so far. Districts not in the run show as 'Not in this run' "
             "and have no verdicts, so totals below describe the audited districts only.", "warn")
 

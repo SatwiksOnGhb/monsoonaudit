@@ -41,6 +41,8 @@ echo [4/5] Loading the data (a few minutes) ...
 if errorlevel 1 goto fail
 if exist ..\p5_scoring\karnataka_labels_scored\system_scores.csv .venv_db\Scripts\python.exe db\load.py --karnataka-labels ..\p5_scoring\karnataka_labels_scored >> %LOG% 2>&1
 if errorlevel 1 goto fail
+if exist ..\p2_compatibility\claim_level_results.csv .venv_db\Scripts\python.exe db\load.py --p2-windows ..\p2_compatibility >> %LOG% 2>&1
+if errorlevel 1 goto fail
 
 echo Checking the dashboard queries (read-only) ...
 .venv_db\Scripts\python.exe scripts\check_dashboard_queries.py >> %LOG% 2>&1

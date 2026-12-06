@@ -399,6 +399,53 @@ def load_karnataka_labels(cur, folder: Path):
     print(f"karnataka hand labels: {len(items)} labelled claims, {len(scores)} systems, {len(by_type)} by-type rows")
 
 
+def parse_p2_windows(folder: Path):
+    """(windows, rq2) rows from Person 2's results, read unchanged.
+
+    claim_level_results.csv     one row per window: compatibility 1981-2010 vs 2011-2025, status, RQ2 shift and test result
+    rq2_overall_comparison.csv  RQ2 headline per analysis set
+    verified_sowing_claims.csv  Person 3's windows (census code, window text, start/end day) joined on claim_id
+    """
+    folder = Path(folder)
+    p3 = {r["claim_id"]: r for r in read_csv(folder / "verified_sowing_claims.csv")}
+    windows, missing = [], 0
+    for r in read_csv(folder / "claim_level_results.csv"):
+        v = p3.get(r["claim_id"], {})
+        missing += not v
+        windows.append((r["claim_id"], r.get("plan_id"), r.get("state"), r.get("district_name"), to_int(v.get("census_code_2011")),
+                        r.get("crop_plan"), r.get("crop_data_name") or None, v.get("window_text") or None,
+                        to_int(v.get("start_doy")), to_int(v.get("end_doy")),
+                        to_int(r.get("hist_eval_years_1981_2010")), to_num(r.get("hist_joint_compat_pct")),
+                        to_int(r.get("recent_eval_years_2011_2025")), to_num(r.get("recent_joint_compat_pct")),
+                        to_num(r.get("change_pp")), r.get("compatibility_status") or None,
+                        to_int(r.get("selected_shift_days")), to_num(r.get("train_orig_joint_pct")), to_num(r.get("train_sel_joint_pct")),
+                        to_num(r.get("orig_test_joint_pct")), to_num(r.get("sel_test_joint_pct")), to_num(r.get("test_imp_pp"))))
+    if missing:
+        print(f"warning: {missing} P2 windows have no match in verified_sowing_claims.csv (no census code, not on the map)")
+    rq2 = [(r["analysis_set"], to_int(r["total_claims"]), to_num(r["mean_train_orig_joint_pct"]), to_num(r["mean_train_sel_joint_pct"]),
+            to_num(r["mean_train_imp_pp"]), to_num(r["mean_test_orig_joint_pct"]), to_num(r["mean_test_sel_joint_pct"]),
+            to_num(r["mean_test_imp_pp"]), to_num(r["ci_95_low_pp"]), to_num(r["ci_95_high_pp"]), to_num(r["wilcoxon_p"]),
+            to_int(r["claims_improved_test"]), to_int(r["claims_worsened_test"]), to_int(r["claims_unchanged_test"]),
+            to_int(r["selected_shift_0"]), to_int(r["selected_shift_neg"]), to_int(r["selected_shift_pos"]))
+           for r in read_csv(folder / "rq2_overall_comparison.csv")]
+    return windows, rq2
+
+
+def load_p2_windows(cur, folder: Path):
+    from psycopg2.extras import execute_values
+
+    windows, rq2 = parse_p2_windows(folder)
+    cur.execute("DELETE FROM sowing_window_compat")
+    cur.execute("DELETE FROM sowing_window_rq2")
+    execute_values(cur, "INSERT INTO sowing_window_compat (claim_id, plan_id, state, district_name, census_code_2011, crop_plan, crop_data_name, "
+                        "window_text, start_doy, end_doy, hist_years, hist_compat_pct, recent_years, recent_compat_pct, change_pp, status, "
+                        "shift_days, train_orig_pct, train_shifted_pct, test_orig_pct, test_shifted_pct, test_change_pp) VALUES %s", windows)
+    execute_values(cur, "INSERT INTO sowing_window_rq2 (analysis_set, n_windows, train_orig_pct, train_shifted_pct, train_change_pp, test_orig_pct, "
+                        "test_shifted_pct, test_change_pp, ci_low_pp, ci_high_pp, wilcoxon_p, improved, worsened, unchanged, shift_zero, "
+                        "shift_earlier, shift_later) VALUES %s", rq2)
+    print(f"P2 sowing windows: {len(windows)} windows, {len(rq2)} RQ2 rows")
+
+
 # ----------------------------------------------------------------------------- dry run
 def dry_run(a):
     if a.alias and a.p1:
@@ -421,6 +468,9 @@ def dry_run(a):
     if a.karnataka_labels:
         items, scores, by_type = parse_karnataka_labels(Path(a.karnataka_labels))
         print(f"karnataka hand labels: {len(items)} labelled claims, {len(scores)} systems, {len(by_type)} by-type rows")
+    if a.p2_windows:
+        w, rq2 = parse_p2_windows(Path(a.p2_windows))
+        print(f"P2 sowing windows: {len(w)} windows, {len(rq2)} RQ2 rows")
     if a.eval:
         preds = read_csv(Path(a.eval) / "predictions.csv")
         cf = eval_code_final(Path(a.eval) / "E4/eval/verdicts_agents.jsonl")
@@ -448,6 +498,7 @@ def main(argv=None):
     ap.add_argument("--eval", help="evaluation run folder with predictions.csv, e.g. runs/30sep")
     ap.add_argument("--keys", help="folder with the P3 answer keys and eval_set_draft.csv")
     ap.add_argument("--karnataka-labels", help="folder written by scoring/p5_karnataka_labels.py (final_labels.csv, system_scores.csv, ...)")
+    ap.add_argument("--p2-windows", help="folder with Person 2's claim_level_results.csv, rq2_overall_comparison.csv and P3's verified_sowing_claims.csv")
     ap.add_argument("--dry-run", action="store_true", help="parse the files and print row counts, no database")
     a = ap.parse_args(argv)
     if a.dry_run:
@@ -472,6 +523,8 @@ def main(argv=None):
                 load_eval(cur, Path(a.eval), Path(a.keys))
             if a.karnataka_labels:
                 load_karnataka_labels(cur, Path(a.karnataka_labels))
+            if a.p2_windows:
+                load_p2_windows(cur, Path(a.p2_windows))
     finally:
         con.close()
 

@@ -17,7 +17,7 @@ def square(x, y, s=0.8):
     return {"type": "Polygon", "coordinates": [[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]]}
 
 
-def make_store(empty_results: bool = False, no_runs: bool = False, partial: bool = True, labels: bool = False):
+def make_store(empty_results: bool = False, no_runs: bool = False, partial: bool = True, labels: bool = False, sowing: bool = True):
     s = types.ModuleType("store")
     rng = np.random.default_rng(1)
 
@@ -166,4 +166,20 @@ def make_store(empty_results: bool = False, no_runs: bool = False, partial: bool
         s.karnataka_label_scores, s.karnataka_label_items, s.karnataka_label_by_type = (lambda: kl.copy()), (lambda: kli.copy()), (lambda: klt.copy())
     else:
         s.karnataka_label_scores, s.karnataka_label_items, s.karnataka_label_by_type = (lambda: kl.iloc[0:0]), (lambda: kli.iloc[0:0]), (lambda: klt.iloc[0:0])
+
+    # ---------------------------------------------------------------- Person 2's sowing windows (made up)
+    sw = pd.DataFrame({
+        "claim_id": ["w1", "w2", "w3", "w4"], "district_name": ["Belgaum", "Belgaum", "Bagalkot", "Gadag"],
+        "census_code_2011": [555, 555, 556, 557], "crop_plan": ["Groundnut", "Sorghum <b>x</b>", "Greengram", "Cotton"],
+        "window_text": ["1 st June to 30 th June", None, "14 th May to 17 th June", "2 nd fortnight of June"],
+        "start_doy": [152, 160, 134, 167], "end_doy": [181, 190, 168, 181], "hist_years": [30, 30, 30, 30],
+        "hist_compat_pct": [80.0, 30.0, 26.7, 60.0], "recent_years": [15, 15, 15, 15], "recent_compat_pct": [86.7, 40.0, 40.0, 46.7],
+        "change_pp": [6.7, 10.0, 13.3, -13.3], "status": ["compatible", "less_suitable", "less_suitable", "less_suitable"],
+        "shift_days": [0, 10, -7, 14], "test_orig_pct": [80.0, 40.0, 60.0, 40.0], "test_shifted_pct": [80.0, 60.0, 60.0, 20.0],
+        "test_change_pp": [0.0, 20.0, 0.0, -20.0]})
+    rq = pd.DataFrame([{"analysis_set": "primary_375", "n_windows": 375, "train_orig_pct": 72.35, "train_shifted_pct": 79.73, "train_change_pp": 7.39,
+                        "test_orig_pct": 82.56, "test_shifted_pct": 84.11, "test_change_pp": 1.55, "ci_low_pp": 0.587, "ci_high_pp": 2.507,
+                        "wilcoxon_p": 0.0016, "improved": 41, "worsened": 16, "unchanged": 318, "shift_zero": 178, "shift_earlier": 43, "shift_later": 154}])
+    s.sowing_windows = (lambda: sw.copy()) if sowing else (lambda: sw.iloc[0:0])
+    s.sowing_rq2 = (lambda: rq.copy()) if sowing else (lambda: rq.iloc[0:0])
     return s

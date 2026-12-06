@@ -103,6 +103,15 @@ def main() -> int:
     run_query("planted_catch", store.planted_catch)
     run_query("verifier_effect", store.verifier_effect)
     run_query("eval_accuracy", store.eval_accuracy)
+    sw = run_query("sowing_windows", store.sowing_windows)
+    run_query("sowing_rq2", store.sowing_rq2)
+    if sw is not None:
+        if sw.empty:
+            warn("sowing_windows: Person 2's results not loaded (db/load.py --p2-windows); the Sowing Windows page shows 'not loaded'")
+        elif sw["census_code_2011"].isna().any():
+            fail(f"sowing_windows: {int(sw['census_code_2011'].isna().sum())} Karnataka windows have no census code (not on the map)")
+        else:
+            ok(f"sowing_windows: {len(sw)} Karnataka windows in {sw['census_code_2011'].nunique()} districts, all with a census code")
     if au is not None and not au.empty and au["verdict_id"].notna().any():
         vid = int(au[au["verdict_id"].notna()].iloc[0]["verdict_id"])
         run_query("verdict_detail", store.verdict_detail, vid)

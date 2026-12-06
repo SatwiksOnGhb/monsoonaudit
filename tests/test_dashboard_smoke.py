@@ -1,4 +1,4 @@
-"""Dashboard smoke tests: all six pages render with a fake data layer (no database needed).
+"""Dashboard smoke tests: all seven pages render with a fake data layer (no database needed).
 
 They check the page code (layout, empty and not-loaded states, text escaping), not the SQL. The SQL is checked by tests/test_sql_syntax.py
 and tests/test_dashboard_sql.py, and by running scripts/check_dashboard_queries.py against a loaded database (see dashboard/README.md).
@@ -17,7 +17,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 from .dash_fake import make_store  # noqa: E402
 
 APP = str(Path(__file__).resolve().parents[1] / "dashboard" / "app.py")
-PAGES = ["Overview", "District Explorer", "Plan Audit", "Rainfall Analytics", "Crop Analytics", "Model Evaluation"]
+PAGES = ["Overview", "District Explorer", "Plan Audit", "Rainfall Analytics", "Crop Analytics", "Sowing Windows", "Model Evaluation"]
 
 
 def run_app(monkeypatch, **kw):
@@ -143,3 +143,26 @@ def test_karnataka_accuracy_with_labels(monkeypatch):
     assert "Karnataka hand labels: loaded" in text
     assert "one person" in text                                  # single-labeller warning
     assert any("Accuracy (95% CI)" in df.value.columns for df in at.dataframe)
+
+
+def test_sowing_windows_loaded(monkeypatch):
+    at = run_app(monkeypatch)
+    goto(at, "Sowing Windows")
+    text = " ".join(m.value for m in at.markdown)
+    assert "Not available: sowing-window results" not in text
+    assert "Less suitable" in text and ">3<" in text.replace(" ", "")     # 3 of the 4 fake windows are less suitable
+    assert "<b>x</b>" not in text                                          # crop names are not rendered as HTML
+    assert any("Fit 2011-2025 (%)" in df.value.columns for df in at.dataframe)
+    assert any("Suggested window" in df.value.columns for df in at.dataframe)   # RQ2 table of moved windows
+
+
+def test_sowing_windows_empty_state(monkeypatch):
+    at = run_app(monkeypatch, sowing=False)
+    goto(at, "Sowing Windows")
+    text = " ".join(m.value for m in at.markdown)
+    assert "Not available: sowing-window results" in text
+
+
+def test_sowing_windows_without_runs(monkeypatch):
+    at = run_app(monkeypatch, no_runs=True)
+    assert not at.exception

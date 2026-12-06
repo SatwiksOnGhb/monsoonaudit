@@ -17,7 +17,7 @@ P3 claims and labels, P4 agent system and runs, P5 baselines and validation.
 | `p4_eval/` | evaluation runs: 300-claim run (`run_overnight.py`), Karnataka runs (`run_karnataka.py`), single-LLM and rules-only baselines, scoring, statistics |
 | `scoring/` | error analysis, Karnataka result tables and charts, and the Karnataka hand-label sheets and their scorer (`make_karnataka_label_sheets.py`, `p5_karnataka_labels.py`) |
 | `db/` | PostgreSQL + PostGIS schema, loader, compose file ([db/README.md](db/README.md)) |
-| `dashboard/` | Streamlit + Folium dashboard, six pages: overview map, district explorer, plan audit with evidence, rainfall, crops, model evaluation ([dashboard/README.md](dashboard/README.md)) |
+| `dashboard/` | Streamlit + Folium dashboard, seven pages: overview map, district explorer, plan audit with evidence, rainfall, crops, sowing windows (Person 2's results), model evaluation ([dashboard/README.md](dashboard/README.md)) |
 | `scripts/` | `get_data.py`, `build_karnataka_data.py`, `run_all.py` |
 | `config/`, `contracts/` | district lists per stage, model settings, the team-approved decision rules |
 | `docs/agent_system.md` | the agent system in detail |

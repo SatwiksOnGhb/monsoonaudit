@@ -152,6 +152,33 @@ def karnataka_label_items() -> pd.DataFrame:
                        ["label", "basis", "n_labellers", "rule_type"])
 
 
+# ----------------------------------------------------------------------------------------------- Person 2's sowing windows
+SOWING_COLS = ["claim_id", "district_name", "census_code_2011", "crop_plan", "window_text", "start_doy", "end_doy", "hist_years", "hist_compat_pct",
+               "recent_years", "recent_compat_pct", "change_pp", "status", "shift_days", "test_orig_pct", "test_shifted_pct", "test_change_pp"]
+
+
+@st.cache_data(ttl=300)
+def sowing_windows() -> pd.DataFrame:
+    """Person 2's compatibility result for each Karnataka sowing window (empty until loaded with db/load.py --p2-windows)."""
+    import psycopg2
+
+    try:
+        return q(f"SELECT {', '.join(SOWING_COLS)} FROM sowing_window_compat WHERE state = %s ORDER BY district_name, start_doy", (STATE,))
+    except psycopg2.errors.UndefinedTable:
+        return pd.DataFrame(columns=SOWING_COLS)
+
+
+@st.cache_data(ttl=300)
+def sowing_rq2() -> pd.DataFrame:
+    """RQ2 headline (all four states). Primary set first."""
+    return _q_or_empty("""SELECT analysis_set, n_windows, train_orig_pct, train_shifted_pct, train_change_pp, test_orig_pct, test_shifted_pct,
+                                 test_change_pp, ci_low_pp, ci_high_pp, wilcoxon_p, improved, worsened, unchanged, shift_zero, shift_earlier, shift_later
+                          FROM sowing_window_rq2 ORDER BY analysis_set LIKE 'primary%' DESC, analysis_set""",
+                       ["analysis_set", "n_windows", "train_orig_pct", "train_shifted_pct", "train_change_pp", "test_orig_pct", "test_shifted_pct",
+                        "test_change_pp", "ci_low_pp", "ci_high_pp", "wilcoxon_p", "improved", "worsened", "unchanged", "shift_zero",
+                        "shift_earlier", "shift_later"])
+
+
 @st.cache_data(ttl=300)
 def verifier_effect() -> pd.DataFrame:
     return q("""SELECT claim_id, crop_variant, census_code_2011, label_with_verifier, label_no_verifier, differs
