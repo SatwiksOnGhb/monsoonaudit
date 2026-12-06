@@ -268,6 +268,99 @@ def tab_ka_accuracy(ctx):
             ui.show_df(wide.reset_index().rename(columns={"rule_type": "Claim type"}))
 
 
+P3_VERSION_NAME = {"A": "A: AI alone", "B": "B: AI + grounding check", "C": "C: AI + grounding + rules (full system)", "D": "D: code rules only (no AI)"}
+P3_COLORS = ["#D55E00", "#0072B2", "#009E73", "#444444"]
+
+
+def _num(df: pd.DataFrame, cols) -> pd.DataFrame:
+    d = df.copy()
+    for c in cols:
+        d[c] = pd.to_numeric(d[c], errors="coerce")
+    return d
+
+
+def _p3_chart(cv: pd.DataFrame):
+    d = _num(cv, ["tau", "coverage", "answered_only_accuracy", "answered_only_lo", "answered_only_hi", "answered", "wrong_confident"])
+    d = d[d["answered_only_accuracy"].notna()].copy()
+    d["Version"] = d["version"].map(P3_VERSION_NAME)
+    d["cut"] = d["tau"].map(lambda t: "no cut (all answers)" if t == 0 else f"{t:.2f} of the tries agree" if pd.notna(t) else "one answer, no tries")
+    order = list(P3_VERSION_NAME.values())
+    color = alt.Color("Version:N", sort=order, scale=alt.Scale(domain=order, range=P3_COLORS), legend=alt.Legend(title=None))
+    tip = [alt.Tooltip("Version:N"), alt.Tooltip("cut:N", title="Confidence cut"), alt.Tooltip("answered:Q", title="Claims answered"),
+           alt.Tooltip("coverage:Q", title="Coverage", format=".2f"), alt.Tooltip("answered_only_accuracy:Q", title="Accuracy when answered", format=".2f"),
+           alt.Tooltip("wrong_confident:Q", title="Wrong and confident")]
+    base = alt.Chart(d[d["version"] != "D"]).encode(x=alt.X("coverage:Q", title="Coverage: share of the claims the tool answers", scale=alt.Scale(domain=[0, 1])),
+                                                    y=alt.Y("answered_only_accuracy:Q", title="Accuracy when it answers", scale=alt.Scale(domain=[0, 1])), color=color)
+    line = base.mark_line(strokeWidth=2.5)
+    pts = base.mark_point(filled=True, size=90, opacity=1).encode(tooltip=tip)
+    dpt = alt.Chart(d[d["version"] == "D"]).mark_point(filled=True, size=170, shape="square", opacity=1).encode(
+        x="coverage:Q", y="answered_only_accuracy:Q", color=color, tooltip=tip)
+    return (line + pts + dpt).properties(height=ui.plot_h(300))
+
+
+def tab_phase3(ctx):
+    st_ = ctx.store
+    ui.section("Phase 3: does the AI know when it is guessing?",
+               "The same claims run as three AI versions plus the code rules. Each AI version answers once at temperature 0 and then three more times "
+               "with some randomness; the share of tries that agree is its confidence.")
+    sc = st_.phase3_scores()
+    if sc is None or sc.empty:
+        ui.unavailable("Phase 3 results", "The Phase 3 runs (versions A, B and C, three repeat tries each) have not been scored and loaded yet.",
+                       "<code>python p4_eval/run_phase3.py</code>, then <code>python scoring/p5_phase3.py</code>, then "
+                       "<code>python db/load.py --phase3 &lt;results folder&gt;</code>")
+        return
+    sc = _num(sc, ["n_claims", "accuracy", "accuracy_lo", "accuracy_hi", "answered", "coverage", "answered_correct", "answered_only_accuracy",
+                   "answered_only_lo", "answered_only_hi", "wrong_confident"])
+    main = sc[sc["system"].str.contains(r"^[ABC] t0|^D:", regex=True)]
+    n = int(sc["n_claims"].max())
+    wc = {r.system[0]: int(r.wrong_confident) for r in main.itertuples()}
+    st_stab = st_.phase3_stability()
+    ui.cards([{"label": "Claims labelled by P1", "value": ui.fmt_int(n), "sub": "one labeller, so intervals are wide", "tone": "teal"}]
+             + [{"label": f"Wrong and confident, {k}", "value": ui.fmt_int(wc[k]), "sub": P3_VERSION_NAME[k].split(": ")[1]} for k in "ABCD" if k in wc])
+    ui.note(f"All claims were labelled by one person, so there is no agreement figure. With {n} claims the 95% interval is about plus or minus 13 points at 50% "
+            "accuracy: read differences between versions as indications, not proof.", "warn")
+
+    def table(df):
+        return pd.DataFrame({"System": df["system"], "Accuracy (95% CI)": [_ci(a, lo, hi, 2) if pd.notna(a) else "n/a" for a, lo, hi in zip(df["accuracy"], df["accuracy_lo"], df["accuracy_hi"])],
+                             "Answered": df["answered"].astype(int), "Coverage": df["coverage"].map(lambda x: ui.fmt_pct(100 * x, 0)),
+                             "Accuracy when answered (95% CI)": [_ci(a, lo, hi, 2) if pd.notna(a) and m else "n/a" for a, lo, hi, m in
+                                                                zip(df["answered_only_accuracy"], df["answered_only_lo"], df["answered_only_hi"], df["answered"])],
+                             "Wrong and confident": df["wrong_confident"].astype(int)})
+
+    ui.md("<b>One answer per version (temperature 0)</b>")
+    ui.show_df(table(main))
+    cv = st_.phase3_curve()
+    if cv is not None and not cv.empty:
+        ui.md("<b>Answer only when sure</b>: accuracy against coverage. Moving right along a line answers more claims; a version that knows when it is guessing rises as you move left.")
+        ui.show_chart(_p3_chart(cv))
+        c = _num(cv, ["tau", "coverage", "answered_only_accuracy", "answered_only_lo", "answered_only_hi"]).copy()
+        c["Version"] = c["version"].map(P3_VERSION_NAME)
+        c["Confidence cut"] = c["tau"].map(lambda t: "no cut" if t == 0 else f"{t:.2f}" if pd.notna(t) else "none (one answer)")
+        ui.show_df(pd.DataFrame({"Version": c["Version"], "Cut: share of tries that agree": c["Confidence cut"], "Answered": c["answered"].astype(int),
+                                 "Coverage": c["coverage"].map(lambda x: ui.fmt_pct(100 * x, 0)),
+                                 "Accuracy when answered (95% CI)": [_ci(a, lo, hi, 2) if pd.notna(a) else "n/a" for a, lo, hi in
+                                                                    zip(c["answered_only_accuracy"], c["answered_only_lo"], c["answered_only_hi"])],
+                                 "Wrong and confident": c["wrong_confident"].astype(int)}))
+    if st_stab is not None and not st_stab.empty:
+        s2 = _num(st_stab, ["claims", "all_3_tries_identical", "t0_equals_all_tries"])
+        ui.md("<b>Stability</b>: how often the three repeat tries gave the same label.")
+        ui.show_df(pd.DataFrame({"Version": s2["version"].map(P3_VERSION_NAME), "Claims": s2["claims"].astype(int),
+                                 "All 3 tries identical": [f"{int(a)} ({ui.fmt_pct(100 * a / m, 0)})" for a, m in zip(s2["all_3_tries_identical"], s2["claims"])],
+                                 "Same as the temperature-0 answer in all 3": [f"{int(a)} ({ui.fmt_pct(100 * a / m, 0)})" for a, m in zip(s2["t0_equals_all_tries"], s2["claims"])]}))
+    rest = sc[~sc.index.isin(main.index)]
+    if not rest.empty:
+        with st.expander("Each repeat try and the vote of the three tries"):
+            ui.show_df(table(rest))
+    pw = st_.phase3_pairwise()
+    if pw is not None and not pw.empty:
+        with st.expander("Paired tests between versions (exact McNemar, temperature-0 answers)"):
+            ui.show_df(pd.DataFrame({"Version 1": pw["system_1"], "Version 2": pw["system_2"], "1 right, 2 wrong": pw["a_right_b_wrong"],
+                                     "1 wrong, 2 right": pw["a_wrong_b_right"], "p": pd.to_numeric(pw["p"]).map(lambda x: f"{x:.3g}")}))
+    st.caption("Confidence = share of the 3 repeat tries (temperature 0.7) that give the same label as the temperature-0 answer. A claim is 'answered' when the "
+               "temperature-0 label is supported or contradicted and its confidence reaches the cut. 'Wrong and confident' = answered, and the person said something else. "
+               "D (code rules only) gives the same answer every time, so it is one point.")
+
+
 def tab_runs(ctx, rm: pd.DataFrame):
     if rm is None or rm.empty:
         ui.unavailable("run settings", "No runs are loaded.", "<code>python db/load.py --run ka_normal runs/ka_normal</code>")
@@ -301,12 +394,14 @@ def render(ctx):
     preds = preds if preds is not None else pd.DataFrame()
     ka_scores = st_.karnataka_label_scores()
     status_strip(rm if rm is not None else pd.DataFrame(), preds, labels_loaded=ka_scores is not None and not ka_scores.empty)
-    t1, t2, t4, t3 = st.tabs(["300-claim evaluation", "Karnataka run checks", "Karnataka accuracy", "Runs and settings"])
+    t1, t2, t4, t5, t3 = st.tabs(["300-claim evaluation", "Karnataka run checks", "Karnataka accuracy", "Phase 3: sure or guessing", "Runs and settings"])
     with t1:
         tab_eval(ctx, preds, rm if rm is not None else pd.DataFrame())
     with t2:
         tab_karnataka(ctx, rm if rm is not None else pd.DataFrame())
     with t4:
         tab_ka_accuracy(ctx)
+    with t5:
+        tab_phase3(ctx)
     with t3:
         tab_runs(ctx, rm)

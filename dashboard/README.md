@@ -34,7 +34,7 @@ query did not run.
 | Rainfall Analytics | June-September trend, baseline vs recent, rain days and dry spells, all districts |
 | Crop Analytics | Area, production and yield of one crop in the two windows the crop rules compare |
 | Sowing Windows | Person 2's results: do the plans' Kharif sowing windows still fit the rain (1981-2010 vs 2011-2025), by district and window, and the RQ2 revised windows tested on unseen years. Loaded with `db/load.py --p2-windows <folder>`; shows "not loaded" until then |
-| Model Evaluation | The 300-claim evaluation (four systems, key by key, with 95% intervals), the Karnataka planted-error and Verifier checks, run settings |
+| Model Evaluation | The 300-claim evaluation (four systems, key by key, with 95% intervals), the Karnataka planted-error and Verifier checks, hand-label accuracy, the Phase 3 confidence curves (`db/load.py --phase3 <folder>`; "not loaded" until then), run settings |
 
 The selected district (map click or dropdown) is shared by Overview and District Explorer and is the starting district on Rainfall and Crop Analytics.
 The buttons on those pages open Plan Audit on the same district.

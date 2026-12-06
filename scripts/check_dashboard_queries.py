@@ -105,6 +105,12 @@ def main() -> int:
     run_query("eval_accuracy", store.eval_accuracy)
     sw = run_query("sowing_windows", store.sowing_windows)
     run_query("sowing_rq2", store.sowing_rq2)
+    p3 = run_query("phase3_scores", store.phase3_scores)
+    run_query("phase3_curve", store.phase3_curve)
+    run_query("phase3_stability", store.phase3_stability)
+    run_query("phase3_pairwise", store.phase3_pairwise)
+    if p3 is not None and len(p3) == 0:
+        warn("phase3: results not loaded (db/load.py --phase3); the Phase 3 tab shows 'not loaded'")
     if sw is not None:
         if sw.empty:
             warn("sowing_windows: Person 2's results not loaded (db/load.py --p2-windows); the Sowing Windows page shows 'not loaded'")

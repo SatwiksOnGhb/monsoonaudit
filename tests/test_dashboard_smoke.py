@@ -145,6 +145,29 @@ def test_karnataka_accuracy_with_labels(monkeypatch):
     assert any("Accuracy (95% CI)" in df.value.columns for df in at.dataframe)
 
 
+def test_phase3_empty_state(monkeypatch):
+    at = run_app(monkeypatch)                                   # phase 3 not loaded
+    goto(at, "Model Evaluation")
+    text = " ".join(m.value for m in at.markdown)
+    assert "Not available: Phase 3 results" in text
+
+
+def test_phase3_with_results(monkeypatch):
+    at = run_app(monkeypatch, phase3=True)
+    goto(at, "Model Evaluation")
+    text = " ".join(m.value for m in at.markdown)
+    assert "Not available: Phase 3 results" not in text
+    assert "Wrong and confident, B" in text and "one labeller" in text
+    def columns(df):
+        try:
+            return list(df.value.columns)
+        except TypeError:                                                      # other tabs' pivot tables do not round-trip in this pyarrow
+            return []
+    cols = [columns(df) for df in at.dataframe]
+    assert any("Cut: share of tries that agree" in c for c in cols)            # confidence-curve table
+    assert any("All 3 tries identical" in c for c in cols)                      # stability table
+
+
 def test_sowing_windows_loaded(monkeypatch):
     at = run_app(monkeypatch)
     goto(at, "Sowing Windows")

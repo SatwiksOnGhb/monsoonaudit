@@ -9,7 +9,7 @@
     python db/load.py --dry-run --claims ... --run ...               # parse only, no database, print row counts
 
 Several steps can be given in one call; they run in the order above. Re-running a --run or --eval step replaces
-that run's rows. Connection: EL_DB_HOST, EL_DB_PORT, EL_DB_NAME (default EL), EL_DB_USER, EL_DB_PASSWORD
+that run's rows. Connection: EL_DB_HOST, EL_DB_PORT, EL_DB_NAME (default EL), EL_DB_USER, EL_DB_PASSWORD, EL_DB_SSLMODE (set to require for a hosted database)
 (or the usual PG* variables / .pgpass). No password is stored in this repo.
 """
 from __future__ import annotations
@@ -69,7 +69,7 @@ def connect():
 
     kw = {k: v for k, v in {"host": os.environ.get("EL_DB_HOST"), "port": os.environ.get("EL_DB_PORT"),
                             "dbname": os.environ.get("EL_DB_NAME", "EL"), "user": os.environ.get("EL_DB_USER"),
-                            "password": os.environ.get("EL_DB_PASSWORD")}.items() if v}
+                            "password": os.environ.get("EL_DB_PASSWORD"), "sslmode": os.environ.get("EL_DB_SSLMODE")}.items() if v}
     return psycopg2.connect(**kw)
 
 
@@ -399,6 +399,45 @@ def load_karnataka_labels(cur, folder: Path):
     print(f"karnataka hand labels: {len(items)} labelled claims, {len(scores)} systems, {len(by_type)} by-type rows")
 
 
+def parse_phase3(folder: Path):
+    """(scores, curve, stability, pairwise) rows from the folder written by scoring/p5_phase3.py."""
+    folder = Path(folder)
+    scores = []
+    for seq, r in enumerate(read_csv(folder / "phase3_system_scores.csv"), start=1):
+        a, b = (_nums(r.get("accuracy_ci")) + [None, None])[:2], (_nums(r.get("answered_only_ci")) + [None, None])[:2]
+        scores.append((seq, r["system"], to_int(r["n_claims"]), to_num(r["accuracy"]), a[0], a[1], to_int(r.get("answered")),
+                       to_num(r.get("coverage")), to_int(r.get("answered_correct")), to_num(r.get("answered_only_accuracy")),
+                       b[0], b[1], to_int(r.get("wrong_confident"))))
+    curve = []
+    for seq, r in enumerate(read_csv(folder / "phase3_confidence_curve.csv"), start=1):
+        b = (_nums(r.get("ci")) + [None, None])[:2]
+        curve.append((seq, r["version"], to_num(r.get("tau")), to_int(r.get("answered")), to_num(r.get("coverage")), to_int(r.get("correct")),
+                      to_num(r.get("answered_only_accuracy")), b[0], b[1], to_int(r.get("wrong_confident"))))
+    stability = [(r["version"], to_int(r["claims"]), to_int(r["all_3_tries_identical"]), to_int(r["t0_equals_all_tries"]))
+                 for r in read_csv(folder / "phase3_stability.csv")]
+    pairwise = []
+    p = folder / "phase3_pairwise_mcnemar.csv"
+    if p.exists():
+        pairwise = [(r["system_1"], r["system_2"], to_int(r["a_right_b_wrong"]), to_int(r["a_wrong_b_right"]), to_num(r["p"])) for r in read_csv(p)]
+    return scores, curve, stability, pairwise
+
+
+def load_phase3(cur, folder: Path):
+    from psycopg2.extras import execute_values
+
+    scores, curve, stability, pairwise = parse_phase3(folder)
+    for t in ("phase3_pairwise", "phase3_stability", "phase3_curve", "phase3_score"):
+        cur.execute(f"DELETE FROM {t}")
+    execute_values(cur, "INSERT INTO phase3_score (seq, system, n_claims, accuracy, accuracy_lo, accuracy_hi, answered, coverage, answered_correct, "
+                        "answered_only_accuracy, answered_only_lo, answered_only_hi, wrong_confident) VALUES %s", scores)
+    execute_values(cur, "INSERT INTO phase3_curve (seq, version, tau, answered, coverage, correct, answered_only_accuracy, answered_only_lo, "
+                        "answered_only_hi, wrong_confident) VALUES %s", curve)
+    execute_values(cur, "INSERT INTO phase3_stability (version, claims, all_3_tries_identical, t0_equals_all_tries) VALUES %s", stability)
+    if pairwise:
+        execute_values(cur, "INSERT INTO phase3_pairwise (system_1, system_2, a_right_b_wrong, a_wrong_b_right, p) VALUES %s", pairwise)
+    print(f"phase 3: {len(scores)} systems, {len(curve)} curve points, {len(stability)} stability rows, {len(pairwise)} pairwise tests")
+
+
 def parse_p2_windows(folder: Path):
     """(windows, rq2) rows from Person 2's results, read unchanged.
 
@@ -468,6 +507,9 @@ def dry_run(a):
     if a.karnataka_labels:
         items, scores, by_type = parse_karnataka_labels(Path(a.karnataka_labels))
         print(f"karnataka hand labels: {len(items)} labelled claims, {len(scores)} systems, {len(by_type)} by-type rows")
+    if a.phase3:
+        sc, cu, st_, pw = parse_phase3(Path(a.phase3))
+        print(f"phase 3: {len(sc)} systems, {len(cu)} curve points, {len(st_)} stability rows, {len(pw)} pairwise tests")
     if a.p2_windows:
         w, rq2 = parse_p2_windows(Path(a.p2_windows))
         print(f"P2 sowing windows: {len(w)} windows, {len(rq2)} RQ2 rows")
@@ -498,6 +540,7 @@ def main(argv=None):
     ap.add_argument("--eval", help="evaluation run folder with predictions.csv, e.g. runs/30sep")
     ap.add_argument("--keys", help="folder with the P3 answer keys and eval_set_draft.csv")
     ap.add_argument("--karnataka-labels", help="folder written by scoring/p5_karnataka_labels.py (final_labels.csv, system_scores.csv, ...)")
+    ap.add_argument("--phase3", help="folder written by scoring/p5_phase3.py (phase3_system_scores.csv, phase3_confidence_curve.csv, ...)")
     ap.add_argument("--p2-windows", help="folder with Person 2's claim_level_results.csv, rq2_overall_comparison.csv and P3's verified_sowing_claims.csv")
     ap.add_argument("--dry-run", action="store_true", help="parse the files and print row counts, no database")
     a = ap.parse_args(argv)
@@ -523,6 +566,8 @@ def main(argv=None):
                 load_eval(cur, Path(a.eval), Path(a.keys))
             if a.karnataka_labels:
                 load_karnataka_labels(cur, Path(a.karnataka_labels))
+            if a.phase3:
+                load_phase3(cur, Path(a.phase3))
             if a.p2_windows:
                 load_p2_windows(cur, Path(a.p2_windows))
     finally:

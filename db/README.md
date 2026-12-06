@@ -38,5 +38,8 @@ one place. The schema is plain SQL in `schema/` and runs in order (00 to 05).
 | `03_run_tables.sql` | claims (key: claim id + version), runs, verdicts, evidence, district results, evaluation items and predictions |
 | `04_views.sql` | the rule checks in SQL (`v_rainfall_rule`, ...), `v_planted_catch`, `v_verifier_effect`, `v_freshness` |
 | `05_functions.sql` | `compare_runs(run_a, run_b)` |
+| `06_karnataka_labels.sql` | hand labels on Karnataka claims and how each system scores against them |
+| `07_sowing_windows.sql` | Person 2's sowing-window compatibility and RQ2 results |
+| `08_phase3.sql` | Phase 3: versions A, B, C, D on the hand-labelled claims, repeat tries, confidence curves (`load.py --phase3`) |
 
 Example: `SELECT * FROM compare_runs('ka_normal', 'ka_noverifier');`

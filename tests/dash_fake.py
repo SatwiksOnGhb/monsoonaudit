@@ -17,7 +17,7 @@ def square(x, y, s=0.8):
     return {"type": "Polygon", "coordinates": [[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]]}
 
 
-def make_store(empty_results: bool = False, no_runs: bool = False, partial: bool = True, labels: bool = False, sowing: bool = True):
+def make_store(empty_results: bool = False, no_runs: bool = False, partial: bool = True, labels: bool = False, sowing: bool = True, phase3: bool = False):
     s = types.ModuleType("store")
     rng = np.random.default_rng(1)
 
@@ -166,6 +166,26 @@ def make_store(empty_results: bool = False, no_runs: bool = False, partial: bool
         s.karnataka_label_scores, s.karnataka_label_items, s.karnataka_label_by_type = (lambda: kl.copy()), (lambda: kli.copy()), (lambda: klt.copy())
     else:
         s.karnataka_label_scores, s.karnataka_label_items, s.karnataka_label_by_type = (lambda: kl.iloc[0:0]), (lambda: kli.iloc[0:0]), (lambda: klt.iloc[0:0])
+
+    # ---------------------------------------------------------------- Phase 3 (made up)
+    p3c = ["system", "n_claims", "accuracy", "accuracy_lo", "accuracy_hi", "answered", "coverage", "answered_correct", "answered_only_accuracy",
+           "answered_only_lo", "answered_only_hi", "wrong_confident"]
+    p3 = pd.DataFrame([["A t0: AI alone", 60, 0.45, 0.32, 0.58, 59, 0.98, 27, 0.46, 0.33, 0.59, 32],
+                       ["B t0: AI + grounding check", 60, 0.5, 0.37, 0.63, 52, 0.87, 30, 0.58, 0.43, 0.71, 22],
+                       ["C t0: AI + grounding + rules (full)", 60, 0.58, 0.45, 0.71, 48, 0.8, 34, 0.71, 0.56, 0.83, 14],
+                       ["D: code rules only (no AI)", 60, 0.58, 0.45, 0.71, 48, 0.8, 34, 0.71, 0.56, 0.83, 14],
+                       ["A try 1 (temp 0.7)", 60, 0.43, 0.3, 0.56, 58, 0.97, 26, 0.45, 0.32, 0.58, 32]], columns=p3c)
+    p3v = pd.DataFrame([["A", 0.0, 59, 0.98, 27, 0.46, 0.33, 0.59, 32], ["A", 1.0, 30, 0.5, 18, 0.6, 0.41, 0.77, 12],
+                        ["B", 0.0, 52, 0.87, 30, 0.58, 0.43, 0.71, 22], ["B", 1.0, 35, 0.58, 24, 0.69, 0.51, 0.83, 11],
+                        ["C", 0.0, 48, 0.8, 34, 0.71, 0.56, 0.83, 14], ["C", 1.0, 46, 0.77, 34, 0.74, 0.59, 0.86, 12],
+                        ["D", None, 48, 0.8, 34, 0.71, 0.56, 0.83, 14]],
+                       columns=["version", "tau", "answered", "coverage", "correct", "answered_only_accuracy", "answered_only_lo", "answered_only_hi", "wrong_confident"])
+    p3s = pd.DataFrame({"version": ["A", "B", "C"], "claims": [60] * 3, "all_3_tries_identical": [30, 40, 55], "t0_equals_all_tries": [28, 38, 54]})
+    p3p = pd.DataFrame({"system_1": ["A_t0", "B_t0"], "system_2": ["C_t0", "C_t0"], "a_right_b_wrong": [3, 1], "a_wrong_b_right": [12, 5], "p": [0.035, 0.22]})
+    if phase3:
+        s.phase3_scores, s.phase3_curve, s.phase3_stability, s.phase3_pairwise = (lambda: p3.copy()), (lambda: p3v.copy()), (lambda: p3s.copy()), (lambda: p3p.copy())
+    else:
+        s.phase3_scores, s.phase3_curve, s.phase3_stability, s.phase3_pairwise = (lambda: p3.iloc[0:0]), (lambda: p3v.iloc[0:0]), (lambda: p3s.iloc[0:0]), (lambda: p3p.iloc[0:0])
 
     # ---------------------------------------------------------------- Person 2's sowing windows (made up)
     sw = pd.DataFrame({

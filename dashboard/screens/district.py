@@ -1,10 +1,13 @@
 """District Explorer: one district in detail. Freshness with its confidence and coverage, verdict counts, rainfall history, claims."""
 from __future__ import annotations
 
+import os
+
 import altair as alt
 import pandas as pd
 import streamlit as st
 
+import ask
 import calc
 import ui
 from screens.shared import district_options, f, i
@@ -66,6 +69,47 @@ def claims_for(ctx, code) -> pd.DataFrame:
     a = a[(a["census_code_2011"] == code) & a["label"].notna()].copy()
     a["Claim"] = a.apply(lambda r: r["statement"] + (f"  [{r['crop_variant']}]" if r["crop_variant"] else ""), axis=1)
     return a
+
+
+EXAMPLES = ["Which claims in this district are contradicted, and why?", "Has rainfall fallen compared with the old average?",
+            "Which claims could not be checked, and what is missing?"]
+
+
+def ask_box(ctx, code, name, cl):
+    """Question box: the model answers only from this district's audit data; numbers in the answer are checked against that data."""
+    ui.section("Ask about this district", "Answers use only the audit data on this page. Slow on a laptop (up to a minute). Check the numbers it quotes.")
+    with st.form(f"de_ask_form_{code}"):
+        q = st.text_input("Your question", key=f"de_ask_q_{code}", max_chars=ask.MAX_QUESTION, placeholder=EXAMPLES[0])
+        go = st.form_submit_button("Ask")
+    st.caption("Examples: " + "  |  ".join(EXAMPLES))
+    key = f"de_ask_ans_{code}"
+    if go:
+        expl = {}
+        for r in cl.itertuples():
+            vid = getattr(r, "verdict_id", None)
+            if vid is not None and pd.notna(vid):
+                d = ctx.store.verdict_detail(int(vid))
+                if d is not None and not d.empty:
+                    expl[r.claim_id] = d["explanation"].iloc[0]
+        rain = ctx.store.rainfall(name)
+        summ = calc.rainfall_summary(rain) if rain is not None and not rain.empty else None
+        text, ids = ask.build_context(name, code, cl, expl, summ)
+        with st.spinner("Thinking... the local model can take up to a minute."):
+            res = ask.ask(q, text, ask.get_llm())
+        res["ids"], res["q"] = ids, q
+        st.session_state[key] = res
+    res = st.session_state.get(key)
+    if not res:
+        return
+    if res["error"]:
+        ui.note(ui.esc(res["error"]), "warn")
+        return
+    ui.md(f'<div class="ma-card"><div class="ma-section-sub" style="margin:0 0 6px">Question: {ui.esc(res["q"])}</div>{ui.esc(res["answer"])}</div>')
+    if res["unmatched"]:
+        ui.note("Not in the audit data, so do not trust: " + ui.esc(", ".join(f"{x:g}" for x in res["unmatched"])), "warn")
+    used = ask.cited_ids(res["answer"], res["ids"])
+    if used:
+        st.caption("Claims used: " + ", ".join(used))
 
 
 def render(ctx):
@@ -185,3 +229,6 @@ def render(ctx):
                           f'<div class="ma-section-sub" style="margin:6px 0 0">Source: {ui.esc(r.source or "n/a")}</div></div>')
                 else:
                     ui.md(f'<div class="ma-note">Same update as the claim <code>{ui.esc(r.same_as)}</code>.</div>')
+
+        if os.environ.get("EL_DISABLE_ASK") != "1":  # the online version has no model
+            ask_box(ctx, code, name, cl)

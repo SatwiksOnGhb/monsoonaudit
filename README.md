@@ -55,6 +55,7 @@ or step by step:
     streamlit run dashboard/app.py
 
 The 300-claim evaluation (`python -m p4_eval.run_overnight --onset 30sep`) is described in `p4_eval/RUN_P4.md`.
+Phase 3 (does the AI know when it is guessing?): `python -m p4_eval.run_phase3` runs versions A (AI alone), B (AI + grounding check, code rules off) and C (full system) on the 60 hand-labelled Karnataka claims, once at temperature 0 and three repeat tries each (about 5 hours, restartable; `--dry-run` tests the chain in a minute). `python scoring/p5_phase3.py` scores them against the labels (accuracy, confidence curves, stability, McNemar) and `python db/load.py --phase3 <folder>` loads the result into the dashboard's "Phase 3" tab.
 The Karnataka answer key is made by hand: `python scoring/make_karnataka_label_sheets.py` builds one offline sheet per labeller (raw data printout, no system verdicts), and `python scoring/p5_karnataka_labels.py` scores the runs against the returned CSVs (accuracy, answered-only accuracy, agreement). The labels and the key stay out of git.
 The dashboard reads the database; set `EL_DB_*` as in [db/README.md](db/README.md). To check the database side first, run `python scripts/check_dashboard_queries.py`; pages, number definitions and tests are in [dashboard/README.md](dashboard/README.md).
 

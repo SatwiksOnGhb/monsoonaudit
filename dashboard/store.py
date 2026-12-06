@@ -1,6 +1,6 @@
 """Database access for the dashboard. Every function reads one view or table from db/schema (Karnataka only).
 
-Connection: EL_DB_HOST, EL_DB_PORT, EL_DB_NAME (default EL), EL_DB_USER, EL_DB_PASSWORD (or PG* variables / .pgpass).
+Connection: EL_DB_HOST, EL_DB_PORT, EL_DB_NAME (default EL), EL_DB_USER, EL_DB_PASSWORD, EL_DB_SSLMODE (set to require for a hosted database) (or PG* variables / .pgpass).
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def _conn():
 
     kw = {k: v for k, v in {"host": os.environ.get("EL_DB_HOST"), "port": os.environ.get("EL_DB_PORT"),
                             "dbname": os.environ.get("EL_DB_NAME", "EL"), "user": os.environ.get("EL_DB_USER"),
-                            "password": os.environ.get("EL_DB_PASSWORD")}.items() if v}
+                            "password": os.environ.get("EL_DB_PASSWORD"), "sslmode": os.environ.get("EL_DB_SSLMODE")}.items() if v}
     c = psycopg2.connect(**kw)
     c.autocommit = True  # read-only dashboard: never leave a transaction open
     return c
@@ -150,6 +150,35 @@ def karnataka_label_items() -> pd.DataFrame:
     """The hand labels themselves (final label per claim): how many, which labels, one labeller or two."""
     return _q_or_empty("SELECT label, basis, n_labellers, rule_type FROM karnataka_label_item",
                        ["label", "basis", "n_labellers", "rule_type"])
+
+
+# ----------------------------------------------------------------------------------------------- Phase 3 (versions A, B, C, D on P1's hand labels)
+PHASE3_SCORE_COLS = ["system", "n_claims", "accuracy", "accuracy_lo", "accuracy_hi", "answered", "coverage", "answered_correct",
+                     "answered_only_accuracy", "answered_only_lo", "answered_only_hi", "wrong_confident"]
+PHASE3_CURVE_COLS = ["version", "tau", "answered", "coverage", "correct", "answered_only_accuracy", "answered_only_lo", "answered_only_hi", "wrong_confident"]
+
+
+@st.cache_data(ttl=300)
+def phase3_scores() -> pd.DataFrame:
+    """Accuracy of each Phase 3 system and each repeat try against P1's hand labels (empty until phase 3 is loaded)."""
+    return _q_or_empty(f"SELECT {', '.join(PHASE3_SCORE_COLS)} FROM phase3_score ORDER BY seq", PHASE3_SCORE_COLS)
+
+
+@st.cache_data(ttl=300)
+def phase3_curve() -> pd.DataFrame:
+    return _q_or_empty(f"SELECT {', '.join(PHASE3_CURVE_COLS)} FROM phase3_curve ORDER BY seq", PHASE3_CURVE_COLS)
+
+
+@st.cache_data(ttl=300)
+def phase3_stability() -> pd.DataFrame:
+    return _q_or_empty("SELECT version, claims, all_3_tries_identical, t0_equals_all_tries FROM phase3_stability ORDER BY version",
+                       ["version", "claims", "all_3_tries_identical", "t0_equals_all_tries"])
+
+
+@st.cache_data(ttl=300)
+def phase3_pairwise() -> pd.DataFrame:
+    return _q_or_empty("SELECT system_1, system_2, a_right_b_wrong, a_wrong_b_right, p FROM phase3_pairwise ORDER BY system_1, system_2",
+                       ["system_1", "system_2", "a_right_b_wrong", "a_wrong_b_right", "p"])
 
 
 # ----------------------------------------------------------------------------------------------- Person 2's sowing windows
