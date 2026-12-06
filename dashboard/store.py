@@ -22,17 +22,26 @@ def _conn():
     kw = {k: v for k, v in {"host": os.environ.get("EL_DB_HOST"), "port": os.environ.get("EL_DB_PORT"),
                             "dbname": os.environ.get("EL_DB_NAME", "EL"), "user": os.environ.get("EL_DB_USER"),
                             "password": os.environ.get("EL_DB_PASSWORD"), "sslmode": os.environ.get("EL_DB_SSLMODE")}.items() if v}
-    c = psycopg2.connect(**kw)
+    c = psycopg2.connect(connect_timeout=15, keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3, **kw)
     c.autocommit = True  # read-only dashboard: never leave a transaction open
     return c
 
 
 def q(sql: str, params=None) -> pd.DataFrame:
-    cur = _conn().cursor()
-    cur.execute(sql, params)
-    cols = [d[0] for d in cur.description]
-    rows = cur.fetchall()
-    cur.close()
+    import psycopg2
+
+    for attempt in (0, 1):  # a hosted DB closes idle connections: reconnect once and retry
+        try:
+            cur = _conn().cursor()
+            cur.execute(sql, params)
+            cols = [d[0] for d in cur.description]
+            rows = cur.fetchall()
+            cur.close()
+            break
+        except (psycopg2.InterfaceError, psycopg2.OperationalError):
+            if attempt:
+                raise
+            _conn.clear()
     df = pd.DataFrame(rows, columns=cols)
     for c in df.columns:  # psycopg2 returns numeric as Decimal; charts and arithmetic need float
         if df[c].dtype == object and df[c].map(lambda v: isinstance(v, Decimal)).any():
