@@ -65,6 +65,38 @@ def rainfall_chart(series: pd.DataFrame, summ: dict, height=300):
 OLD_X, RECENT_X = calc.OLD_YEARS, calc.RECENT_YEARS
 
 
+def _simple_rain_chart(series: pd.DataFrame, summ: dict, height=300):
+    """District Explorer only: one bar per year, the two averages as labelled lines, dry years in red.
+    (rainfall_chart above is left as it is: the Rainfall page uses it.)"""
+    d = series.copy()
+    d["x2"] = d["year"] + 0.8
+    d["Period"] = d["year"].apply(lambda y: "1981-2010" if y <= OLD_X[1] else "2011-2025")
+    d.loc[d["year"].isin(summ["deficient_years"]), "Period"] = "Dry year"
+    dom, rng = ["1981-2010", "2011-2025"], ["#A9BCC7", ui.TEAL]
+    if (d["Period"] == "Dry year").any():
+        dom, rng = dom + ["Dry year"], rng + [ui.RED]
+    bars = alt.Chart(d).mark_bar(cornerRadiusTopLeft=1.5, cornerRadiusTopRight=1.5).encode(
+        x=alt.X("year:Q", title=None, axis=alt.Axis(format="d", tickMinStep=5), scale=alt.Scale(nice=False, domain=[OLD_X[0], RECENT_X[1] + 1])),
+        x2="x2:Q",
+        y=alt.Y("jjas_mm:Q", title="Rain, June-September (mm)", scale=alt.Scale(zero=True)), y2=alt.datum(0),
+        color=alt.Color("Period:N", title=None, scale=alt.Scale(domain=dom, range=rng), legend=alt.Legend(orient="top")),
+        tooltip=[alt.Tooltip("year:Q", title="Year", format="d"), alt.Tooltip("jjas_mm:Q", title="Rain (mm)", format=",.0f")])
+    layers = [bars]
+    lines = []
+    if summ["old_mean"] is not None:
+        lines.append({"x": OLD_X[0], "x2": OLD_X[1] + 1, "y": summ["old_mean"], "t": f"average {summ['old_mean']:,.0f} mm"})
+    if summ["recent_mean"] is not None:
+        lines.append({"x": RECENT_X[0], "x2": RECENT_X[1] + 1, "y": summ["recent_mean"], "t": f"average {summ['recent_mean']:,.0f} mm"})
+    if lines:
+        L = pd.DataFrame(lines)
+        layers.append(alt.Chart(L).mark_rule(color=ui.NAVY, strokeWidth=3).encode(x="x:Q", x2="x2:Q", y="y:Q"))
+        layers.append(alt.Chart(L).mark_text(align="left", dx=2, dy=-9, fontSize=12.5, fontWeight="bold", color=ui.NAVY,
+                                             stroke="white", strokeWidth=3).encode(x="x:Q", y="y:Q", text="t:N"))
+        layers.append(alt.Chart(L).mark_text(align="left", dx=2, dy=-9, fontSize=12.5, fontWeight="bold", color=ui.NAVY)
+                      .encode(x="x:Q", y="y:Q", text="t:N"))
+    return alt.layer(*layers).properties(height=height)
+
+
 def claims_for(ctx, code) -> pd.DataFrame:
     a = ctx.store.audit_rows(ctx.run_id)
     a = a[(a["census_code_2011"] == code) & a["label"].notna()].copy()
@@ -336,18 +368,19 @@ def render(ctx):
         ui.md(_summary_card(row))
 
     # ② rainfall
-    ui.section("2. Has the rain changed?",
-               "Total June-September rain each year. Red dots: recent years with less than 80% of the old average (dry years).")
+    ui.section("2. Has the rain changed since the plan was written?",
+               "Each bar is one year's total monsoon rain (June to September). Grey bars: 1981-2010, the years the plan was based on. "
+               "Green bars: 2011-2025, after the plan. The dark line over each group is its average. "
+               "If the green line sits higher, the monsoon now brings more rain than the plan assumes; if lower, less. "
+               "A red bar is a dry year: under 80% of the old average.")
     rain = st_.rainfall(name)
     rain = rain if rain is not None else pd.DataFrame(columns=["year", "jjas_mm"])
     if rain.empty:
         ui.unavailable("rainfall series", f"No June-September series was found for {ui.esc(name)}.", "daily rainfall loaded for this district (<code>db/load.py --p1</code>)")
     else:
         summ = calc.rainfall_summary(rain)
-        lc, rc = st.columns([2.2, 1], gap="large")
-        with lc:
-            ui.show_chart(rainfall_chart(rain, summ))
-        with rc:
+        ui.show_chart(_simple_rain_chart(rain, summ))
+        if summ is not None:
             ch = summ["change_pct"]
             word = "" if ch is None else ("about the same" if abs(ch) < 5 else ("drier now" if ch < 0 else "wetter now"))
             ui.cards([
