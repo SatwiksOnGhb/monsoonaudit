@@ -409,7 +409,7 @@ def render(ctx):
     ui.header("Are Karnataka's district plans still current?",
               "Each district has a contingency plan written around 2011. We took the factual claims in those plans "
               "(normal rainfall, main crops, sowing dates) and checked them against what actually happened in 2011-2025.")
-    ui.md(_headline(ctx))
+    # ui.md(_headline(ctx))   (removed on request)
 
     extracted_all = i(dt["claims_extracted"].sum())
     ui.cards([
