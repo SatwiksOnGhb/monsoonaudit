@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import datetime as dt_
 
-import altair as alt
 import folium
 import pandas as pd
 import streamlit as st
@@ -128,20 +127,6 @@ def legend(metric: str):
           f'<div class="ma-legend" style="margin-top:4px"><span style="--c:{ui.NO_DATA}">No sowing windows</span></div></div>')
 
 
-def status_chart(ds: pd.DataFrame):
-    long = ds.melt(id_vars=["district_name"], value_vars=["n_compatible", "n_moderate", "n_less"], var_name="s", value_name="Windows")
-    long["Status"] = long["s"].map({"n_compatible": "Compatible", "n_moderate": "Moderate", "n_less": "Less suitable"})
-    order = list(ds.sort_values(["n_less", "n_windows"], ascending=[False, False])["district_name"])
-    dom = ["Compatible", "Moderate", "Less suitable"]
-    return alt.Chart(long).mark_bar().encode(
-        y=alt.Y("district_name:N", title=None, sort=order),
-        x=alt.X("Windows:Q", title="Sowing windows", axis=alt.Axis(format="d", tickMinStep=1)),
-        color=alt.Color("Status:N", title=None, scale=alt.Scale(domain=dom, range=[STATUS_COLOR[d] for d in dom]), sort=dom),
-        order=alt.Order("s:N", sort="ascending"),
-        tooltip=[alt.Tooltip("district_name:N", title="District"), "Status:N", "Windows:Q"],
-    ).properties(height=ui.plot_h(26 * len(order) + 20))
-
-
 def _rq2(st_, w: pd.DataFrame):
     rq = st_.sowing_rq2()
     ui.section("Revised windows (RQ2)", "Each window was moved by -14 to +14 days, keeping its length. The best move was chosen using 2011-2020 only, "
@@ -153,8 +138,6 @@ def _rq2(st_, w: pd.DataFrame):
         ci = f"95% CI {f(r['ci_low_pp']):.2f} to {f(r['ci_high_pp']):.2f}" if f(r["ci_low_pp"]) is not None else ""
         ui.cards([
             {"label": "Windows tested", "value": ui.fmt_int(r["n_windows"]), "sub": "All four states (P2's primary set)."},
-            {"label": "Chosen on 2011-2020", "value": f"{f(r['train_change_pp']):+.1f} points",
-             "sub": f"{f(r['train_orig_pct']):.1f}% → {f(r['train_shifted_pct']):.1f}%. Better almost by construction."},
             {"label": "Unseen years 2021-2025", "value": f"{f(r['test_change_pp']):+.2f} points",
              "sub": f"{f(r['test_orig_pct']):.1f}% → {f(r['test_shifted_pct']):.1f}%. {ci}, Wilcoxon p = {f(r['wilcoxon_p']):.4f}.", "tone": "teal"},
             {"label": "On unseen years", "value": f"{int(r['improved'])} better",
@@ -174,7 +157,7 @@ def _rq2(st_, w: pd.DataFrame):
             "Fit 2021-2025 now (%)": moved["test_orig_pct"].round(0), "Fit 2021-2025 moved (%)": moved["test_shifted_pct"].round(0),
             "Change (points)": moved["test_change_pp"].round(1),
         })
-        ui.show_df(t.sort_values("Change (points)", ascending=False))
+        ui.show_df(t.sort_values("Change (points)", ascending=False), height=35 * (len(t) + 1) + 3)
 
 
 def render(ctx):
@@ -205,7 +188,7 @@ def render(ctx):
 
     ds = district_summary(w)
     opts = {int(c): str(nm) for c, nm in ds.sort_values("district_name")[["census_code_2011", "district_name"]].itertuples(index=False)}
-    t1, t2, t3 = st.tabs(["Map and district", "Revised windows (RQ2)", "All windows"])
+    t1, t2 = st.tabs(["Map and district", "Revised windows (RQ2)"])
     with t1:
         left, right = st.columns([3, 2], gap="large")
         with left:
@@ -232,13 +215,7 @@ def render(ctx):
             st.caption(f"{int(row['n_windows'])} windows: {int(row['n_compatible'])} compatible, {int(row['n_moderate'])} moderate, "
                        f"{int(row['n_less'])} less suitable.")
         ui.section(f"Sowing windows in {opts[code]}", "One row per crop window in the plan. Suggested shift is the RQ2 move (0 = keep the dates).")
-        ui.show_df(window_table(w[w["census_code_2011"] == code], with_district=False))
-        ui.section("Status by district", "Districts with the most less suitable windows first.")
-        ui.show_chart(status_chart(ds))
+        dt = window_table(w[w["census_code_2011"] == code], with_district=False)
+        ui.show_df(dt, height=35 * (len(dt) + 1) + 3)
     with t2:
         _rq2(st_, w)
-    with t3:
-        pick = st.multiselect("Status", list(STATUS.values())[:3], default=list(STATUS.values())[:3], key="sw_status")
-        t = window_table(w, with_district=True)
-        ui.show_df(t[t["Status"].isin(pick)].sort_values(["Change (points)"]), height=520)
-        st.caption("Source: Person 2's rainfall_compatibility and RQ2 results (v2.1, 3 Dec 2026) on Person 3's verified sowing windows.")

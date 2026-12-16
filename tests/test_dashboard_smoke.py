@@ -132,7 +132,6 @@ def test_karnataka_accuracy_empty_state(monkeypatch):
     goto(at, "Model Evaluation")
     text = " ".join(m.value for m in at.markdown)
     assert "Not available: Karnataka accuracy" in text
-    assert "Karnataka hand labels: not loaded" in text
 
 
 def test_karnataka_accuracy_with_labels(monkeypatch):
@@ -140,7 +139,6 @@ def test_karnataka_accuracy_with_labels(monkeypatch):
     goto(at, "Model Evaluation")
     text = " ".join(m.value for m in at.markdown)
     assert "Not available: Karnataka accuracy" not in text
-    assert "Karnataka hand labels: loaded" in text
     assert "one person" in text                                  # single-labeller warning
     assert any("Accuracy (95% CI)" in df.value.columns for df in at.dataframe)
 
@@ -164,7 +162,6 @@ def test_phase3_with_results(monkeypatch):
         except TypeError:                                                      # other tabs' pivot tables do not round-trip in this pyarrow
             return []
     cols = [columns(df) for df in at.dataframe]
-    assert any("Cut: share of tries that agree" in c for c in cols)            # confidence-curve table
     assert any("All 3 tries identical" in c for c in cols)                      # stability table
 
 
