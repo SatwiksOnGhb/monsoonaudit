@@ -304,12 +304,61 @@ def _summary_card(row) -> str:
             f'<div class="sub">{sub}</div>{sure}</div><div style="height:8px"></div>{bar}')
 
 
-def _out_of_date(ctx, code, limit=6):
-    """The out-of-date claims as short 'plan says / data shows' cards."""
+def _claims_detail(ctx, code):
+    """This district's verdicts with their explanation (None when the data layer has no such function)."""
     get = getattr(ctx.store, "claims", None)
     cl = get(ctx.run_id, int(code)) if get else None
-    if cl is None or cl.empty or "explanation" not in cl:
+    return cl if cl is not None and not cl.empty and "explanation" in cl else None
+
+
+def _by_kind(cl, label, top=4) -> str:
+    """'12 rainfall figures, 20 crop areas…' for one result label."""
+    k = cl[cl["label"] == label]["claim_type"].map(lambda t: TYPE_NAMES.get(t, t)).value_counts()
+    if k.empty:
+        return ""
+    parts = [f"{name} {n}" for name, n in k.head(top).items()]
+    if len(k) > top:
+        parts.append(f"Other {int(k.iloc[top:].sum())}")
+    return " · ".join(parts)
+
+
+def _state_share(dt) -> float | None:
+    run = dt[dt["in_run"]]
+    s_, c_ = run["supported"].fillna(0).astype(float).sum(), run["contradicted"].fillna(0).astype(float).sum()
+    return calc.share(s_, s_ + c_)
+
+
+def _fix_only(t) -> str:
+    """The draft repeats the claim and the data; keep just the 'Suggested update: …' part when it is there."""
+    t = str(t or "")
+    k = t.find("Suggested update:")
+    return t[k + len("Suggested update:"):].strip() if k >= 0 else t
+
+
+def _takeaway(text: str) -> None:
+    ui.md(f'<div style="font-size:16px;font-weight:600;margin:2px 0 10px">{text}</div>')
+
+
+def _fixes(ctx, code) -> dict:
+    """claim_id -> suggested update text (follows 'same as' links)."""
+    dr = ctx.store.drafts(ctx.run_id, code)
+    if dr is None or dr.empty:
+        return {}
+    txt = {r.claim_id: r.update_text for r in dr.itertuples() if r.update_text}
+    out = {}
+    for r in dr.itertuples():
+        t = r.update_text or txt.get(r.same_as)
+        if t and r.claim_id not in out:
+            out[r.claim_id] = t
+    return out
+
+
+def _out_of_date(ctx, code, limit=6):
+    """The out-of-date claims as 'plan says / data shows / suggested update' cards."""
+    cl = _claims_detail(ctx, code)
+    if cl is None:
         return
+    fixes = _fixes(ctx, code)
     bad = cl[cl["label"] == "contradicted"].copy()
     if bad.empty:
         ui.note("Nothing in this plan was found out of date.")
@@ -329,9 +378,11 @@ def _out_of_date(ctx, code, limit=6):
                 f'<div class="ma-section-sub" style="margin:0 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase">'
                 f'{ui.esc(TYPE_NAMES.get(r["claim_type"], r["claim_type"]))}</div>'
                 f'<div style="margin-bottom:4px"><b>The plan says:</b> “{ui.esc(r["statement"])}”{crop}{pg}</div>'
-                f'<div><b>The data shows:</b> {ui.esc(why)}</div></div>')
+                f'<div><b>The data shows:</b> {ui.esc(why)}</div>'
+                + (f'<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #D3DBDD"><b>Suggested update</b> '
+                   f'<span style="color:#6B7F8C">(written by AI, not reviewed)</span>: {ui.esc(_fix_only(fixes.get(r["claim_id"])))}</div>'
+                   if fixes.get(r["claim_id"]) else "") + '</div>')
 
-    st.caption(f"{len(bad)} out-of-date claims. One of each kind first.")
     for _, r in bad.head(limit).iterrows():
         ui.md(card(r))
     if len(bad) > limit:
@@ -365,7 +416,22 @@ def render(ctx):
     if not in_run:
         ui.note("This district is not in the selected run yet, so it has no results. The rainfall history below does not depend on the run.", "warn")
     else:
+        fr = f(row["freshness_score"])
+        avg = _state_share(dt)
+        if fr is not None:
+            share_words = ("almost all" if fr >= 90 else "most" if fr >= 70 else "about two-thirds" if fr >= 60
+                           else "about half" if fr >= 40 else "less than half")
+            cmp = ""
+            if avg is not None:
+                cmp = (" That is about the Karnataka average" if abs(fr - avg) < 5 else
+                       (" That is better than" if fr > avg else " That is worse than") + " the Karnataka average") + f" ({avg:.0f}%)."
+            _takeaway(f"{share_words.capitalize()} of what {ui.esc(name)}'s plan says still holds ({fr:.0f}%).{cmp}")
         ui.md(_summary_card(row))
+        cl_d = _claims_detail(ctx, code)
+        if cl_d is not None and i(row["not_enough_evidence"]):
+            kinds = _by_kind(cl_d, "not_enough_evidence")
+            if kinds:
+                st.caption(f"Why {i(row['not_enough_evidence'])} can't tell: {kinds}. The data cannot settle these either way.")
 
     # ② rainfall
     ui.section("2. Has the rain changed since the plan was written?",
@@ -379,6 +445,11 @@ def render(ctx):
         ui.unavailable("rainfall series", f"No June-September series was found for {ui.esc(name)}.", "daily rainfall loaded for this district (<code>db/load.py --p1</code>)")
     else:
         summ = calc.rainfall_summary(rain)
+        ch0 = summ["change_pct"]
+        if ch0 is not None:
+            _takeaway(f"{ui.esc(name)}'s monsoon now brings about the same rain as the plan assumes ({ch0:+.0f}%)." if abs(ch0) < 5 else
+                      f"{ui.esc(name)}'s monsoon is now {abs(ch0):.0f}% {'wetter' if ch0 > 0 else 'drier'} than the plan assumes "
+                      f"({summ['old_mean']:,.0f} mm → {summ['recent_mean']:,.0f} mm a season).")
         ui.show_chart(_simple_rain_chart(rain, summ))
         if summ is not None:
             ch = summ["change_pct"]
@@ -395,7 +466,12 @@ def render(ctx):
 
     # ③ what is out of date
     if in_run:
-        ui.section("3. What in this plan is out of date?", "Each card: a sentence from the plan, and what 2011-2025 data shows instead.")
+        ui.section("3. What in this plan is out of date?",
+                   "Each card: a sentence from the plan, what 2011-2025 data shows instead, and a suggested fix.")
+        cl_d = _claims_detail(ctx, code)
+        if cl_d is not None and i(row["contradicted"]):
+            _takeaway(f"{i(row['contradicted'])} lines need updating: {_by_kind(cl_d, 'contradicted')}.")
+            st.caption("One example of each kind first.")
         _out_of_date(ctx, code)
 
         cl = claims_for(ctx, code)
@@ -407,16 +483,7 @@ def render(ctx):
                                     "Type": cl["claim_type"].map(lambda t: TYPE_NAMES.get(t, t)), "Claim": cl["Claim"], "Page": cl["page"]})
                 ui.show_df(tab)
 
-        dr = st_.drafts(ctx.run_id, code)
-        if dr is not None and not dr.empty:
-            ui.section("Suggested updates", "Written by AI from the results above. Nobody has reviewed them: suggestions only, not advice.")
-            texts = [r for r in dr.itertuples() if r.update_text]
-            for r in texts[:5]:
-                ui.md(f'<div class="ma-card" style="margin-bottom:8px">{ui.esc(r.update_text)}</div>')
-            if len(texts) > 5:
-                with st.expander(f"Show {len(texts) - 5} more"):
-                    for r in texts[5:]:
-                        ui.md(f'<div class="ma-card" style="margin-bottom:8px">{ui.esc(r.update_text)}</div>')
+        # separate 'Suggested updates' list removed: each fix now sits in its out-of-date card above
 
         if os.environ.get("EL_DISABLE_ASK") != "1":  # the online version has no model
             with st.expander("Ask a question about this district (uses the local AI model)"):
