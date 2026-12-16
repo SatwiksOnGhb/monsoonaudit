@@ -39,26 +39,21 @@ def _ordered(systems):
     return sorted(systems, key=lambda s: (SYSTEM_ORDER.index(s) if s in SYSTEM_ORDER else 99, s))
 
 
-def status_strip(rm: pd.DataFrame, preds: pd.DataFrame, labels_loaded: bool = False):
-    names = set(rm["name"]) if not rm.empty else set()
-    planted_loaded = bool(((rm["kind"] == "karnataka") & rm["planted"] & (rm["verdicts"] > 0)).any()) if not rm.empty else False
-    items = [("Karnataka run (ka_normal)", "ka_normal" in names), ("Planted-error run on Karnataka", planted_loaded),
-             ("No-Verifier run (ka_noverifier)", "ka_noverifier" in names), ("300-claim evaluation, four systems", not preds.empty),
-             ("Karnataka hand labels", labels_loaded)]
-    html = "".join(f'<span class="ma-pill" style="margin:0 8px 6px 0;color:{ui.GREEN if ok else ui.SLATE};background:{ui.GREEN_BG if ok else ui.SLATE_BG}">'
-                   f'<i>{"✓" if ok else "–"}</i>{ui.esc(t)}: {"loaded" if ok else "not loaded"}</span>' for t, ok in items)
-    ui.md(f'<div style="margin:2px 0 6px">{html}</div>')
+PLANTED_NAMES = {"crop_not_grown": "Crop not grown", "onset_shift_4w": "Onset moved 4 weeks", "rainfall_x1.6": "Rainfall ×1.6",
+                 "sowing_shift_6w": "Sowing moved 6 weeks"}
 
 
-def dot_chart(df: pd.DataFrame, metric: str, title: str):
-    d = df.assign(system_name=df["system"].map(nice))
+def bar_chart(df: pd.DataFrame, metric: str, title: str, pct: bool):
+    """One bar per system, the value written at the end of the bar (accuracy as %, macro-F1 as 0-1)."""
+    d = df.assign(system_name=df["system"].map(nice), v=df[metric] * (100 if pct else 1))
+    d["lab"] = d["v"].map(lambda x: f"{x:.0f}%" if pct else f"{x:.2f}")
     order = [nice(s) for s in _ordered(df["system"])]
-    base = alt.Chart(d).encode(y=alt.Y("system_name:N", sort=order, title=None, axis=alt.Axis(labelLimit=260)))
-    rule = base.mark_rule(strokeWidth=3, color=ui.TEAL, opacity=0.55).encode(x=alt.X(f"{metric}_lo:Q", title=title, scale=alt.Scale(domain=[0, 1])), x2=f"{metric}_hi:Q")
-    pt = base.mark_point(filled=True, size=130, color=ui.NAVY, opacity=1).encode(
-        x=alt.X(f"{metric}:Q"), tooltip=[alt.Tooltip("system_name:N", title="System"), alt.Tooltip(f"{metric}:Q", title=title, format=".3f"),
-                                         alt.Tooltip(f"{metric}_lo:Q", title="95% CI low", format=".3f"), alt.Tooltip(f"{metric}_hi:Q", title="95% CI high", format=".3f")])
-    return (rule + pt).properties(height=ui.plot_h(46 * len(d)))
+    base = alt.Chart(d).encode(y=alt.Y("system_name:N", sort=order, title=None, axis=alt.Axis(labelLimit=260)),
+                               x=alt.X("v:Q", title=title, scale=alt.Scale(domain=[0, 100 if pct else 1])))
+    bars = base.mark_bar(cornerRadiusEnd=3, color=ui.TEAL, size=26).encode(
+        tooltip=[alt.Tooltip("system_name:N", title="System"), alt.Tooltip("lab:N", title=title)])
+    text = base.mark_text(align="left", dx=6, fontSize=13, fontWeight="bold", color=ui.NAVY).encode(text="lab:N")
+    return (bars + text).properties(height=ui.plot_h(46 * len(d)))
 
 
 def _ci(v, lo, hi, nd=3):
@@ -90,25 +85,14 @@ def tab_eval(ctx, preds: pd.DataFrame, rm: pd.DataFrame):
     plot = pd.DataFrame(plot)
     c1, c2 = st.columns(2, gap="large")
     with c1:
-        ui.show_chart(dot_chart(plot, "macro_f1", "Macro-F1 with 95% interval"))
+        ui.show_chart(bar_chart(plot, "macro_f1", "Macro-F1", pct=False))
     with c2:
-        ui.show_chart(dot_chart(plot, "accuracy", "Accuracy with 95% interval"))
+        ui.show_chart(bar_chart(plot, "accuracy", "Accuracy (%)", pct=True))
     ui.show_df(pd.DataFrame(rows))
-    ui.md('<div class="ma-section-sub">Accuracy counts not enough evidence as an answer. Macro-F1 is the mean F1 over the labels present in the key, so a system cannot score well by '
-          'always giving the common label. Intervals are 95% percentile bootstraps over claims (2,000 resamples, seed 0), as in <code>p4_eval</code>. '
-          '<b>Wrong and confident</b> = answered supported or contradicted and was wrong. Small keys give wide intervals; read differences between systems with that in mind.</div>')
+    st.caption("Accuracy counts 'not enough evidence' as an answer. Wrong and confident = said supported or contradicted and was wrong.")
     if key == "planted_100":
         ui.note("On the planted key a high score shows that errors made on purpose can be found. It is not the accuracy on real plan claims; use the real200 key for that.", "warn")
 
-    with st.expander("Where the answers differ: confusion table for one system"):
-        sys_pick = st.selectbox("System", _ordered(k["system"].unique()), format_func=nice, key="ev_conf")
-        s = k[k["system"] == sys_pick]
-        ct = pd.crosstab(pd.Categorical(s["gold"], LABEL_ORDER), pd.Categorical(s["pred"], LABEL_ORDER), dropna=False)
-        ct.index = [LABEL_NAME[x] for x in LABEL_ORDER]
-        ct.columns = [LABEL_NAME[x] for x in LABEL_ORDER]
-        ct.index.name = "Answer key says"
-        st.dataframe(ct, **ui.STRETCH)
-        st.caption("Rows: the answer key. Columns: what the system said.")
 
     # ------------------------------------------------------------------ planted errors, 300-claim set
     ui.section("Planted errors caught", "Claims with a deliberately planted error. A system catches one when it answers contradicted.")
@@ -127,9 +111,10 @@ def tab_eval(ctx, preds: pd.DataFrame, rm: pd.DataFrame):
         total["caught_pct"] = (100 * total["caught_as_run"] / total["n"]).round(1)
         both = pd.concat([pc[["system", "error_type", "n", "caught_as_run", "caught_pct"]], total[["system", "error_type", "n", "caught_as_run", "caught_pct"]]])
         both["System"] = both["system"].map(nice)
+        both["error_type"] = both["error_type"].map(lambda e: PLANTED_NAMES.get(e, e))
         order = [nice(x) for x in _ordered(both["system"].unique())]
         chart = alt.Chart(both).mark_bar(cornerRadiusEnd=3).encode(
-            y=alt.Y("error_type:N", title=None, sort=None), x=alt.X("caught_pct:Q", title="Caught (%)", scale=alt.Scale(domain=[0, 100])),
+            y=alt.Y("error_type:N", title=None, sort=None, axis=alt.Axis(labelLimit=220)), x=alt.X("caught_pct:Q", title="Caught (%)", scale=alt.Scale(domain=[0, 100])),
             yOffset=alt.YOffset("System:N", sort=order),
             color=alt.Color("System:N", title=None, sort=order, scale=alt.Scale(domain=order, range=[ui.SLATE, "#A9B8C2", ui.AMBER, ui.TEAL][:len(order)])),
             tooltip=["System:N", "error_type:N", alt.Tooltip("caught_as_run:Q", title="Caught"), alt.Tooltip("n:Q", title="Planted"), alt.Tooltip("caught_pct:Q", title="Caught (%)")]
@@ -158,13 +143,6 @@ def tab_eval(ctx, preds: pd.DataFrame, rm: pd.DataFrame):
                   "sub": ui.fmt_pct(calc.share(len(changed), len(j)), 1) + " of items", "tone": "teal"},
                   {"label": "Changed to the right answer", "value": ui.fmt_int(fixed), "tone": "green"},
                   {"label": "Changed to a wrong answer", "value": ui.fmt_int(broken), "tone": "red"}])
-        if len(changed):
-            x = pd.crosstab(pd.Categorical(changed["pred_e3"], LABEL_ORDER).rename_categories(LABEL_NAME), pd.Categorical(changed["pred_e4"], LABEL_ORDER).rename_categories(LABEL_NAME), dropna=False)
-            x.index.name = "E3 said"
-            x.columns.name = "E4 said"
-            st.dataframe(x, **ui.STRETCH)
-        else:
-            st.caption("The Verifier changed no label on this key.")
 
 
 def tab_karnataka(ctx, rm: pd.DataFrame):
@@ -176,11 +154,18 @@ def tab_karnataka(ctx, rm: pd.DataFrame):
         ui.unavailable("planted errors on Karnataka", "No planted-version Karnataka run is loaded, so there is nothing to count.",
                        "<code>python db/load.py --run ka_planted runs/ka_planted</code> after that run has finished")
     else:
-        pc = pc.assign(caught_pct=(100 * pc["caught_as_run"] / pc["n"]).round(1), caught_code_final_pct=(100 * pc["caught_code_final"] / pc["n"]).round(1))
-        tab = pc.rename(columns={"run_name": "Run", "error_type": "Error type", "n": "Planted", "caught_as_run": "Caught", "caught_pct": "Caught (%)",
-                                 "caught_code_final": "Caught if code rule decided", "caught_code_final_pct": "Caught if code rule decided (%)", "no_verdict": "No verdict"})
-        ui.show_df(tab[["Run", "Error type", "Planted", "Caught", "Caught (%)", "Caught if code rule decided", "Caught if code rule decided (%)", "No verdict"]])
-        st.caption("Caught = the planted claim got a contradicted verdict. 'No verdict' means the claim never reached the agents.")
+        pc = pc.assign(caught_pct=(100 * pc["caught_as_run"] / pc["n"]).round(1))
+        pc["lab"] = [f"{int(c)} of {int(m)} ({p:.0f}%)" for c, m, p in zip(pc["caught_as_run"], pc["n"], pc["caught_pct"])]
+        base = alt.Chart(pc).encode(y=alt.Y("error_type:N", title=None, sort=None, axis=alt.Axis(labelLimit=220)),
+                                    x=alt.X("caught_pct:Q", title="Planted errors caught (%)", scale=alt.Scale(domain=[0, 115]),
+                                                 axis=alt.Axis(values=list(range(0, 101, 10)))))
+        bars = base.mark_bar(cornerRadiusEnd=3, color=ui.TEAL, size=24).encode(
+            tooltip=[alt.Tooltip("error_type:N", title="Error type"), alt.Tooltip("lab:N", title="Caught")])
+        text = base.mark_text(align="left", dx=6, fontSize=13, fontWeight="bold", color=ui.NAVY).encode(text="lab:N")
+        ui.show_chart((bars + text).properties(height=ui.plot_h(44 * len(pc))))
+        tab = pc.rename(columns={"error_type": "Error type", "n": "Planted", "caught_as_run": "Caught", "caught_pct": "Caught (%)"})
+        ui.show_df(tab[["Error type", "Planted", "Caught", "Caught (%)"]])
+        st.caption("Caught = the planted claim got a contradicted verdict.")
 
     ui.section("Verifier effect on Karnataka", "ka_normal (with the Verifier) against ka_noverifier, claim by claim.")
     ve = st_.verifier_effect()
@@ -191,21 +176,6 @@ def tab_karnataka(ctx, rm: pd.DataFrame):
         n, diff = len(ve), int(ve["differs"].sum())
         ui.cards([{"label": "Verdicts compared", "value": ui.fmt_int(n)}, {"label": "Label changed by the Verifier", "value": ui.fmt_int(diff),
                   "sub": ui.fmt_pct(calc.share(diff, n), 1) + " of verdicts", "tone": "teal"}])
-        both = ve.dropna(subset=["label_with_verifier", "label_no_verifier"])
-        if len(both) < n:
-            k = n - len(both)
-            ui.note(f"{k} {'verdict is' if k == 1 else 'verdicts are'} in only one of the two runs (for example a district not yet loaded in both) and left out of the table.", "warn")
-        x = pd.crosstab(both["label_no_verifier"].map(ui.verdict_text), both["label_with_verifier"].map(ui.verdict_text))
-        x.columns = [f"With Verifier: {c}" for c in x.columns]
-        x.index.name = "Without Verifier"
-        ui.show_df(x.reset_index())
-        if diff:
-            ch = st_.verifier_changes()
-            if ch is not None and not ch.empty:
-                tab = pd.DataFrame({"With Verifier": ch["label_with_verifier"].map(lambda v: ui.verdict_text(v) if isinstance(v, str) else "no verdict"),
-                                    "Without Verifier": ch["label_no_verifier"].map(lambda v: ui.verdict_text(v) if isinstance(v, str) else "no verdict"),
-                                    "Claim type": ch["claim_type"], "Claim": ch["statement"], "Page": ch["page"]})
-                ui.show_df(tab)
         st.caption("A change shows what the Verifier does, not whether it was right. Accuracy against hand labels is on the 'Karnataka accuracy' tab.")
 
 
@@ -216,14 +186,15 @@ KA_SYSTEM_NOTE = {"Full system (code check final)": "the full system, with the c
 
 
 def _ka_chart(sc: pd.DataFrame):
-    d = sc.assign(system_name=sc["system"])
+    d = sc.assign(system_name=sc["system"], v=100 * sc["accuracy"])
+    d["lab"] = d["v"].map(lambda x: f"{x:.0f}%")
     order = list(d["system_name"])
-    base = alt.Chart(d).encode(y=alt.Y("system_name:N", sort=order, title=None, axis=alt.Axis(labelLimit=260)))
-    rule = base.mark_rule(strokeWidth=3, color=ui.TEAL, opacity=0.55).encode(x=alt.X("accuracy_lo:Q", title="Accuracy on hand-labelled Karnataka claims", scale=alt.Scale(domain=[0, 1])), x2="accuracy_hi:Q")
-    pt = base.mark_point(filled=True, size=130, color=ui.NAVY, opacity=1).encode(
-        x="accuracy:Q", tooltip=[alt.Tooltip("system_name:N", title="System"), alt.Tooltip("accuracy:Q", title="Accuracy", format=".3f"),
-                                 alt.Tooltip("accuracy_lo:Q", title="95% CI low", format=".3f"), alt.Tooltip("accuracy_hi:Q", title="95% CI high", format=".3f")])
-    return (rule + pt).properties(height=ui.plot_h(46 * len(d)))
+    base = alt.Chart(d).encode(y=alt.Y("system_name:N", sort=order, title=None, axis=alt.Axis(labelLimit=260)),
+                               x=alt.X("v:Q", title="Accuracy on hand-labelled Karnataka claims (%)", scale=alt.Scale(domain=[0, 100])))
+    bars = base.mark_bar(cornerRadiusEnd=3, color=ui.TEAL, size=26).encode(
+        tooltip=[alt.Tooltip("system_name:N", title="System"), alt.Tooltip("lab:N", title="Accuracy")])
+    text = base.mark_text(align="left", dx=6, fontSize=13, fontWeight="bold", color=ui.NAVY).encode(text="lab:N")
+    return (bars + text).properties(height=ui.plot_h(46 * len(d)))
 
 
 def tab_ka_accuracy(ctx):
@@ -236,6 +207,7 @@ def tab_ka_accuracy(ctx):
                        "<code>python db/load.py --karnataka-labels &lt;scored folder&gt;</code> once the labels have been collected and scored "
                        "(<code>scoring/p5_karnataka_labels.py</code>)")
         return
+    sc = sc[sc["system"] != "Full system (as the run wrote it)"].reset_index(drop=True)  # same numbers as "code check final"
     items = st_.karnataka_label_items()
     n = int(sc["n_claims"].max())
     counts = items["label"].value_counts() if items is not None and not items.empty else pd.Series(dtype=int)
@@ -251,25 +223,14 @@ def tab_ka_accuracy(ctx):
     st.altair_chart(_ka_chart(chart), use_container_width=True)
     tab = pd.DataFrame({"System": sc["system"],
                         "Accuracy (95% CI)": [_ci(a, lo, hi, 2) if pd.notna(a) else "n/a" for a, lo, hi in zip(sc["accuracy"], sc["accuracy_lo"], sc["accuracy_hi"])],
-                        "Answered": sc["answered"], "Coverage": sc["coverage"].map(lambda x: ui.fmt_pct(100 * x, 0)),
-                        "Accuracy when answered (95% CI)": [_ci(a, lo, hi, 2) if pd.notna(a) else "n/a"
-                                                           for a, lo, hi in zip(sc["answered_only_accuracy"], sc["answered_only_lo"], sc["answered_only_hi"])],
-                        "Wrong and confident": sc["wrong_confident"], "Abstained, person had an answer": sc["abstained_but_gold_had_answer"],
-                        "Macro-F1": sc["macro_f1"].round(3)})
+                        "Coverage": sc["coverage"].map(lambda x: ui.fmt_pct(100 * x, 0)),
+                        "Wrong and confident": sc["wrong_confident"], "Macro-F1": sc["macro_f1"].astype(float).round(3)})
     ui.show_df(tab)
     st.caption("Accuracy counts 'not enough evidence' as an answer when the person also said so. 'Wrong and confident' = the system said supported or "
                "contradicted and the person said something else. Each claim is one row; a claim naming several crops is rolled up (contradicted if any crop is).")
-    bt = st_.karnataka_label_by_type()
-    if bt is not None and not bt.empty:
-        with st.expander("By claim type (small groups: descriptive only)"):
-            keep = bt[bt["system"] == sc["system"].iloc[0]]
-            wide = bt.pivot_table(index="rule_type", columns="system", values="accuracy", aggfunc="first")
-            wide.insert(0, "Claims", keep.set_index("rule_type")["n"])
-            ui.show_df(wide.reset_index().rename(columns={"rule_type": "Claim type"}))
 
 
 P3_VERSION_NAME = {"A": "A: AI alone", "B": "B: AI + grounding check", "C": "C: AI + grounding + rules (full system)", "D": "D: code rules only (no AI)"}
-P3_COLORS = ["#D55E00", "#0072B2", "#009E73", "#444444"]
 
 
 def _num(df: pd.DataFrame, cols) -> pd.DataFrame:
@@ -277,25 +238,6 @@ def _num(df: pd.DataFrame, cols) -> pd.DataFrame:
     for c in cols:
         d[c] = pd.to_numeric(d[c], errors="coerce")
     return d
-
-
-def _p3_chart(cv: pd.DataFrame):
-    d = _num(cv, ["tau", "coverage", "answered_only_accuracy", "answered_only_lo", "answered_only_hi", "answered", "wrong_confident"])
-    d = d[d["answered_only_accuracy"].notna()].copy()
-    d["Version"] = d["version"].map(P3_VERSION_NAME)
-    d["cut"] = d["tau"].map(lambda t: "no cut (all answers)" if t == 0 else f"{t:.2f} of the tries agree" if pd.notna(t) else "one answer, no tries")
-    order = list(P3_VERSION_NAME.values())
-    color = alt.Color("Version:N", sort=order, scale=alt.Scale(domain=order, range=P3_COLORS), legend=alt.Legend(title=None))
-    tip = [alt.Tooltip("Version:N"), alt.Tooltip("cut:N", title="Confidence cut"), alt.Tooltip("answered:Q", title="Claims answered"),
-           alt.Tooltip("coverage:Q", title="Coverage", format=".2f"), alt.Tooltip("answered_only_accuracy:Q", title="Accuracy when answered", format=".2f"),
-           alt.Tooltip("wrong_confident:Q", title="Wrong and confident")]
-    base = alt.Chart(d[d["version"] != "D"]).encode(x=alt.X("coverage:Q", title="Coverage: share of the claims the tool answers", scale=alt.Scale(domain=[0, 1])),
-                                                    y=alt.Y("answered_only_accuracy:Q", title="Accuracy when it answers", scale=alt.Scale(domain=[0, 1])), color=color)
-    line = base.mark_line(strokeWidth=2.5)
-    pts = base.mark_point(filled=True, size=90, opacity=1).encode(tooltip=tip)
-    dpt = alt.Chart(d[d["version"] == "D"]).mark_point(filled=True, size=170, shape="square", opacity=1).encode(
-        x="coverage:Q", y="answered_only_accuracy:Q", color=color, tooltip=tip)
-    return (line + pts + dpt).properties(height=ui.plot_h(300))
 
 
 def tab_phase3(ctx):
@@ -329,72 +271,22 @@ def tab_phase3(ctx):
 
     ui.md("<b>One answer per version (temperature 0)</b>")
     ui.show_df(table(main))
-    cv = st_.phase3_curve()
-    if cv is not None and not cv.empty:
-        ui.md("<b>Answer only when sure</b>: accuracy against coverage. Moving right along a line answers more claims; a version that knows when it is guessing rises as you move left.")
-        ui.show_chart(_p3_chart(cv))
-        c = _num(cv, ["tau", "coverage", "answered_only_accuracy", "answered_only_lo", "answered_only_hi"]).copy()
-        c["Version"] = c["version"].map(P3_VERSION_NAME)
-        c["Confidence cut"] = c["tau"].map(lambda t: "no cut" if t == 0 else f"{t:.2f}" if pd.notna(t) else "none (one answer)")
-        ui.show_df(pd.DataFrame({"Version": c["Version"], "Cut: share of tries that agree": c["Confidence cut"], "Answered": c["answered"].astype(int),
-                                 "Coverage": c["coverage"].map(lambda x: ui.fmt_pct(100 * x, 0)),
-                                 "Accuracy when answered (95% CI)": [_ci(a, lo, hi, 2) if pd.notna(a) else "n/a" for a, lo, hi in
-                                                                    zip(c["answered_only_accuracy"], c["answered_only_lo"], c["answered_only_hi"])],
-                                 "Wrong and confident": c["wrong_confident"].astype(int)}))
     if st_stab is not None and not st_stab.empty:
         s2 = _num(st_stab, ["claims", "all_3_tries_identical", "t0_equals_all_tries"])
         ui.md("<b>Stability</b>: how often the three repeat tries gave the same label.")
         ui.show_df(pd.DataFrame({"Version": s2["version"].map(P3_VERSION_NAME), "Claims": s2["claims"].astype(int),
                                  "All 3 tries identical": [f"{int(a)} ({ui.fmt_pct(100 * a / m, 0)})" for a, m in zip(s2["all_3_tries_identical"], s2["claims"])],
                                  "Same as the temperature-0 answer in all 3": [f"{int(a)} ({ui.fmt_pct(100 * a / m, 0)})" for a, m in zip(s2["t0_equals_all_tries"], s2["claims"])]}))
-    rest = sc[~sc.index.isin(main.index)]
-    if not rest.empty:
-        with st.expander("Each repeat try and the vote of the three tries"):
-            ui.show_df(table(rest))
-    pw = st_.phase3_pairwise()
-    if pw is not None and not pw.empty:
-        with st.expander("Paired tests between versions (exact McNemar, temperature-0 answers)"):
-            ui.show_df(pd.DataFrame({"Version 1": pw["system_1"], "Version 2": pw["system_2"], "1 right, 2 wrong": pw["a_right_b_wrong"],
-                                     "1 wrong, 2 right": pw["a_wrong_b_right"], "p": pd.to_numeric(pw["p"]).map(lambda x: f"{x:.3g}")}))
-    st.caption("Confidence = share of the 3 repeat tries (temperature 0.7) that give the same label as the temperature-0 answer. A claim is 'answered' when the "
-               "temperature-0 label is supported or contradicted and its confidence reaches the cut. 'Wrong and confident' = answered, and the person said something else. "
-               "D (code rules only) gives the same answer every time, so it is one point.")
-
-
-def tab_runs(ctx, rm: pd.DataFrame):
-    if rm is None or rm.empty:
-        ui.unavailable("run settings", "No runs are loaded.", "<code>python db/load.py --run ka_normal runs/ka_normal</code>")
-        return
-    t = rm.copy()
-    for c in ("started_at", "loaded_at"):
-        t[c] = pd.to_datetime(t[c], errors="coerce").dt.strftime("%d %b %Y %H:%M")
-    t["rules_hash"] = t["rules_hash"].map(lambda h: h[:10] if isinstance(h, str) else h)
-    tab = t[["name", "kind", "system", "planted", "verifier", "model", "verdicts", "disputed", "llm_calls", "input_tokens", "output_tokens", "verdict_hours",
-             "started_at", "loaded_at", "rules_hash"]]
-    tab.columns = ["Run", "Kind", "System", "Planted version", "Verifier", "Model", "Verdicts", "Disputed", "LLM calls", "Input tokens", "Output tokens",
-                   "Verdict hours", "Started", "Loaded", "Rules hash"]
-    ui.show_df(tab)
-    st.caption("Verdicts are counted per claim and crop. Evaluation runs store predictions rather than verdicts, so their verdict count is 0.")
-    pick = st.selectbox("Prompt versions and notes for a run", list(rm["name"]), key="ev_run")
-    r = rm[rm["name"] == pick].iloc[0]
-    pv = ui.parse_json(r["prompt_versions"])
-    if pv:
-        st.json(pv, expanded=False)
-    else:
-        st.caption("No prompt versions stored for this run.")
-    if isinstance(r["notes"], str) and r["notes"].strip():
-        ui.note(ui.esc(r["notes"]))
+    st.caption("Confidence = share of the 3 repeat tries that agree with the temperature-0 answer. Wrong and confident = answered, and the person said something else.")
 
 
 def render(ctx):
     st_ = ctx.store
-    ui.header("Model Evaluation", "How the four systems compare on a 300-claim test set, what the Verifier changes, and how each run was set up.")
+    ui.header("Model Evaluation", "How the four systems compare on a 300-claim test set, and what the Verifier changes.")
     rm = st_.run_meta()
     preds = st_.eval_predictions()
     preds = preds if preds is not None else pd.DataFrame()
-    ka_scores = st_.karnataka_label_scores()
-    status_strip(rm if rm is not None else pd.DataFrame(), preds, labels_loaded=ka_scores is not None and not ka_scores.empty)
-    t1, t2, t4, t5, t3 = st.tabs(["300-claim evaluation", "Karnataka run checks", "Karnataka accuracy", "Phase 3: sure or guessing", "Runs and settings"])
+    t1, t2, t4, t5 = st.tabs(["300-claim evaluation", "Karnataka run checks", "Karnataka accuracy", "Phase 3: sure or guessing"])
     with t1:
         tab_eval(ctx, preds, rm if rm is not None else pd.DataFrame())
     with t2:
@@ -403,5 +295,3 @@ def render(ctx):
         tab_ka_accuracy(ctx)
     with t5:
         tab_phase3(ctx)
-    with t3:
-        tab_runs(ctx, rm)
