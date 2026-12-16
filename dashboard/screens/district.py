@@ -128,7 +128,11 @@ def ask_box(ctx, code, name, cl):
         summ = calc.rainfall_summary(rain) if rain is not None and not rain.empty else None
         text, ids = ask.build_context(name, code, cl, expl, summ)
         with st.spinner("Thinking... the local model can take up to a minute."):
-            res = ask.ask(q, text, ask.get_llm())
+            try:
+                res = ask.ask(q, text, ask.get_llm())
+            except Exception as e:  # never show a traceback during a demo
+                res = {"error": f"The local AI model could not answer ({type(e).__name__}). Is Ollama running?",
+                       "answer": "", "unmatched": []}
         res["ids"], res["q"] = ids, q
         st.session_state[key] = res
     res = st.session_state.get(key)
@@ -140,9 +144,7 @@ def ask_box(ctx, code, name, cl):
     ui.md(f'<div class="ma-card"><div class="ma-section-sub" style="margin:0 0 6px">Question: {ui.esc(res["q"])}</div>{ui.esc(res["answer"])}</div>')
     if res["unmatched"]:
         ui.note("Not in the audit data, so do not trust: " + ui.esc(", ".join(f"{x:g}" for x in res["unmatched"])), "warn")
-    used = ask.cited_ids(res["answer"], res["ids"])
-    if used:
-        st.caption("Claims used: " + ", ".join(used))
+    # (internal claim ids of the cited claims are not shown: they mean nothing to a reader)
 
 
 def _render_old(ctx):

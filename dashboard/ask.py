@@ -12,8 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-MAX_CLAIMS = 25          # keep the prompt small (model context is 8192 tokens)
-MAX_EXPLANATION = 400    # characters of the Judge's explanation per claim
+MAX_CLAIMS = 15          # keep the prompt small (model context is 8192 tokens)
+MAX_EXPLANATION = 250    # characters of the Judge's explanation per claim
 MAX_QUESTION = 300
 
 SYSTEM = (
@@ -51,6 +51,7 @@ def build_context(district: str, code, claims, explanations: dict, rain: dict | 
         lines.append("Recent years below 80% of the 1981-2010 mean: " + (", ".join(str(y) for y in dy) if dy else "none") + ".")
     else:
         lines.append("Rainfall figures: not available.")
+    head = list(lines[1:])
     ids = {}
     lines.append("Claims:")
     for k, r in enumerate(claims.head(MAX_CLAIMS).itertuples(), start=1):
@@ -62,6 +63,8 @@ def build_context(district: str, code, claims, explanations: dict, rain: dict | 
                      f"; verifier: {r.verifier or 'n/a'}" + (f"; reason: {exp}" if exp else ""))
     if n > MAX_CLAIMS:
         lines.append(f"({n - MAX_CLAIMS} more claims not shown.)")
+    # repeat the district facts at the end: if the model's context window cuts the start of a long prompt, they are still there
+    lines.append("Summary: " + " ".join(head))
     return "\n".join(lines), ids
 
 
