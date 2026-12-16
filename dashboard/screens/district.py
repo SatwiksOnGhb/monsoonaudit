@@ -353,7 +353,14 @@ def _fixes(ctx, code) -> dict:
     return out
 
 
-def _out_of_date(ctx, code, limit=6):
+def _first(t: str) -> str:
+    """First sentence only, so each card stays short."""
+    t = str(t or "").strip()
+    m = re.search(r"(?<=[a-z0-9%)\]])\.\s+(?=[A-Z])", t)
+    return (t[:m.start() + 1] if m else t).strip()
+
+
+def _out_of_date(ctx, code, limit=3):
     """The out-of-date claims as 'plan says / data shows / suggested update' cards."""
     cl = _claims_detail(ctx, code)
     if cl is None:
@@ -371,23 +378,23 @@ def _out_of_date(ctx, code, limit=6):
     bad = bad.sort_values(["_k", "_o", "_days", "page"])
 
     def card(r):
-        why = _TAG.sub("", str(r["explanation"] or "")).strip()
+        why = _first(_TAG.sub("", str(r["explanation"] or "")))
         crop = f" [{ui.esc(r['crop_variant'])}]" if isinstance(r.get("crop_variant"), str) and r["crop_variant"] else ""
         pg = f' <span style="color:#6B7F8C">(page {i(r["page"])})</span>' if f(r["page"]) is not None else ""
         return ('<div class="ma-card" style="margin-bottom:8px">'
                 f'<div class="ma-section-sub" style="margin:0 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase">'
                 f'{ui.esc(TYPE_NAMES.get(r["claim_type"], r["claim_type"]))}</div>'
-                f'<div style="margin-bottom:4px"><b>The plan says:</b> “{ui.esc(r["statement"])}”{crop}{pg}</div>'
-                f'<div><b>The data shows:</b> {ui.esc(why)}</div>'
-                + (f'<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #D3DBDD"><b>Suggested update</b> '
-                   f'<span style="color:#6B7F8C">(written by AI, not reviewed)</span>: {ui.esc(_fix_only(fixes.get(r["claim_id"])))}</div>'
+                f'<div style="margin-bottom:4px"><b>Plan:</b> “{ui.esc(r["statement"])}”{crop}{pg}</div>'
+                f'<div><b>Data now:</b> {ui.esc(why)}</div>'
+                + (f'<div style="margin-top:4px"><b>Fix:</b> {ui.esc(_first(_fix_only(fixes.get(r["claim_id"]))))} '
+                   f'<span style="color:#6B7F8C">(AI suggestion)</span></div>'
                    if fixes.get(r["claim_id"]) else "") + '</div>')
 
     for _, r in bad.head(limit).iterrows():
         ui.md(card(r))
     if len(bad) > limit:
         with st.expander(f"Show the other {len(bad) - limit}"):
-            for _, r in bad.iloc[limit:].iterrows():
+            for _, r in bad.iloc[limit:].iterrows():  # the first ones are already shown above
                 ui.md(card(r))
 
 
@@ -466,12 +473,10 @@ def render(ctx):
 
     # ③ what is out of date
     if in_run:
-        ui.section("3. What in this plan is out of date?",
-                   "Each card: a sentence from the plan, what 2011-2025 data shows instead, and a suggested fix.")
+        ui.section("3. What in this plan is out of date?")
         cl_d = _claims_detail(ctx, code)
         if cl_d is not None and i(row["contradicted"]):
             _takeaway(f"{i(row['contradicted'])} lines need updating: {_by_kind(cl_d, 'contradicted')}.")
-            st.caption("One example of each kind first.")
         _out_of_date(ctx, code)
 
         cl = claims_for(ctx, code)
