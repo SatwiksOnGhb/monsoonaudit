@@ -126,6 +126,8 @@ def get_llm():
     path = ROOT / "config" / "llm.yaml"
     base = yaml.safe_load(path.read_text()) if path.exists() else {}
     cfg = {"model": model, "base_url": os.environ.get("ASK_BASE_URL", "").strip() or base.get("base_url"),
-           "api_key_env": "ASK_API_KEY", "timeout": 90, "max_retries": 2, "no_think": True,
+           "api_key_env": "ASK_API_KEY", "timeout": 90, "max_retries": 2,
+           # only Qwen3 models take the "skip thinking" switch; other providers' models (Llama, GPT-OSS) reject it
+           "no_think": "qwen" in model.lower(),
            "temperature": 0, "max_tokens": 600}
     return OpenAICompatLLM(cfg)
