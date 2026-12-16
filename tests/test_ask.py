@@ -25,9 +25,9 @@ def ctx_text():
 
 def test_context_has_counts_rain_and_claim_ids():
     text, ids = ctx_text()
-    assert "3 in total; 1 supported, 1 contradicted, 1 not enough evidence" in text
+    assert "3 in total; 1 supported (still holds), 1 contradicted (out of date), 1 not enough evidence (can't tell)" in text
     assert "600 mm" in text and "540 mm" in text and "2012, 2016" in text
-    assert ids == {"c1": "K/1#p1#r1", "c2": "K/1#p2#r2", "c3": "K/1#p3#r3"}
+    assert ids == {"c1": "K/1#p2#r2", "c2": "K/1#p1#r1", "c3": "K/1#p3#r3"}   # out-of-date claims come first
     assert "Onset moved 9 days later." in text
 
 
@@ -38,7 +38,7 @@ def test_context_without_rain_says_so():
 
 def test_good_answer_passes_number_check():
     text, ids = ctx_text()
-    llm = FakeLLM(lambda a, m, t: {"content": "Rainfall fell from 600 mm to 540 mm. Onset moved 9 days later [c2]."})
+    llm = FakeLLM(lambda a, m, t: {"content": "Rainfall fell from 600 mm to 540 mm. Onset moved 9 days later [c1]."})
     r = ask.ask("What changed?", text, llm)
     assert r["error"] is None and r["unmatched"] == []
     assert ask.cited_ids(r["answer"], ids) == ["K/1#p2#r2"]

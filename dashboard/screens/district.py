@@ -110,7 +110,7 @@ EXAMPLES = ["Which claims in this district are contradicted, and why?", "Has rai
 
 def ask_box(ctx, code, name, cl):
     """Question box: the model answers only from this district's audit data; numbers in the answer are checked against that data."""
-    ui.section("Ask about this district", "Answers use only the audit data on this page. Slow on a laptop (up to a minute). Check the numbers it quotes.")
+    ui.section("Ask about this district", "Answers use only this district's audit data. An answer can take up to a minute. Numbers it quotes are checked against the data.")
     with st.form(f"de_ask_form_{code}"):
         q = st.text_input("Your question", key=f"de_ask_q_{code}", max_chars=ask.MAX_QUESTION, placeholder=EXAMPLES[0])
         go = st.form_submit_button("Ask")
@@ -127,11 +127,11 @@ def ask_box(ctx, code, name, cl):
         rain = ctx.store.rainfall(name)
         summ = calc.rainfall_summary(rain) if rain is not None and not rain.empty else None
         text, ids = ask.build_context(name, code, cl, expl, summ)
-        with st.spinner("Thinking... the local model can take up to a minute."):
+        with st.spinner("Thinking... this can take up to a minute."):
             try:
                 res = ask.ask(q, text, ask.get_llm())
             except Exception as e:  # never show a traceback during a demo
-                res = {"error": f"The local AI model could not answer ({type(e).__name__}). Is Ollama running?",
+                res = {"error": f"The AI model could not answer ({type(e).__name__}). Locally: is Ollama running? Online: is the API key set?",
                        "answer": "", "unmatched": []}
         res["ids"], res["q"] = ids, q
         st.session_state[key] = res
@@ -141,7 +141,16 @@ def ask_box(ctx, code, name, cl):
     if res["error"]:
         ui.note(ui.esc(res["error"]), "warn")
         return
-    ui.md(f'<div class="ma-card"><div class="ma-section-sub" style="margin:0 0 6px">Question: {ui.esc(res["q"])}</div>{ui.esc(res["answer"])}</div>')
+    # the model refers to claims as [c1], [c2]...: show the claim's own words instead, so the answer reads on its own
+    shown = ui.esc(res["answer"])
+    text_of = dict(zip(cl["claim_id"], cl["statement"])) if "statement" in cl else {}
+    for cid, claim_id in sorted(res.get("ids", {}).items(), key=lambda kv: -len(kv[0])):
+        t = _plain(str(text_of.get(claim_id, "")))
+        if t:
+            t = t if len(t) <= 70 else t[:67].rstrip() + "…"
+            shown = shown.replace(f"[{cid}]", f'<i>(“{ui.esc(t)}”)</i>')
+    shown = shown.replace("\n", "<br>")
+    ui.md(f'<div class="ma-card"><div class="ma-section-sub" style="margin:0 0 6px">Question: {ui.esc(res["q"])}</div>{shown}</div>')
     if res["unmatched"]:
         ui.note("Not in the audit data, so do not trust: " + ui.esc(", ".join(f"{x:g}" for x in res["unmatched"])), "warn")
     used = ask.cited_ids(res["answer"], res["ids"])
@@ -522,5 +531,5 @@ def render(ctx):
         # separate 'Suggested updates' list removed: each fix now sits in its out-of-date card above
 
         if os.environ.get("EL_DISABLE_ASK") != "1":  # the online version has no model
-            with st.expander("Ask a question about this district (uses the local AI model)"):
+            with st.expander("Ask a question about this district (AI answers from this district's data)"):
                 ask_box(ctx, code, name, cl)
