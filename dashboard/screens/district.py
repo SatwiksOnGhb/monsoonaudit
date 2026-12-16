@@ -358,6 +358,38 @@ def _fixes(ctx, code) -> dict:
     return out
 
 
+_DOY = re.compile(r"(?:day of year\s+(\d{1,3})(?:\.0)?)|(?:(\d{1,3})(?:\.0)?\s*\(day of year\))")
+_WIN = re.compile(r"\b(\d{2,3}) to (\d{2,3})\b")
+_WORDS = [("the top_crops list", "the top crops"), ("top_crops list", "top crops"), ("top_crops ranking", "top crops"), ("top_crops", "top crops"),
+          ("'000 ha", " thousand hectares"), ("recent_mean_ha", "recent area"), ("change_pct", "change"),
+          ("drought_shift", "late-monsoon change"), ("shift_pp", "change"), ("recent window", "recent years")]
+
+
+def _date(n) -> str:
+    import datetime as _dt
+    n = int(n)
+    if not 1 <= n <= 366:
+        return str(n)
+    d = _dt.date(2021, 1, 1) + _dt.timedelta(days=n - 1)
+    return f"{d.day} {d.strftime('%B')}"
+
+
+def _plain(t: str) -> str:
+    """Make the AI's wording readable: day-of-year numbers become dates, internal names become words."""
+    t = str(t or "")
+    for a, b in _WORDS:
+        t = t.replace(a, b)
+    had_doy = "day of year" in t
+    t = _DOY.sub(lambda m: _date(m.group(1) or m.group(2)), t)
+    if had_doy or "sowing window" in t:  # '... window of 189 to 219' means days of the year here
+        t = _WIN.sub(lambda m: f"{_date(m.group(1))} to {_date(m.group(2))}"
+                     if 60 <= int(m.group(1)) <= 366 and 60 <= int(m.group(2)) <= 366 else m.group(0), t)
+    t = re.sub(r"\b\d{2}-\d{2} \((\d{1,2} [A-Z][a-z]+)\)", r"\1", t)        # '02-06 (2 June)' -> '2 June'
+    t = re.sub(r"in the top crops,? which is below 10th", "among crops, outside the top 10", t)
+    t = re.sub(r"\(\s*\)", "", t)
+    return re.sub(r"\s{2,}", " ", t).replace(" ,", ",").strip()
+
+
 def _first(t: str) -> str:
     """First sentence only, so each card stays short."""
     t = str(t or "").strip()
@@ -383,15 +415,15 @@ def _out_of_date(ctx, code, limit=3):
     bad = bad.sort_values(["_k", "_o", "_days", "page"])
 
     def card(r):
-        why = _first(_TAG.sub("", str(r["explanation"] or "")))
+        why = _plain(_first(_TAG.sub("", str(r["explanation"] or ""))))
         crop = f" [{ui.esc(r['crop_variant'])}]" if isinstance(r.get("crop_variant"), str) and r["crop_variant"] else ""
         pg = f' <span style="color:#6B7F8C">(page {i(r["page"])})</span>' if f(r["page"]) is not None else ""
         return ('<div class="ma-card" style="margin-bottom:8px">'
                 f'<div class="ma-section-sub" style="margin:0 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase">'
                 f'{ui.esc(TYPE_NAMES.get(r["claim_type"], r["claim_type"]))}</div>'
-                f'<div style="margin-bottom:4px"><b>Plan:</b> “{ui.esc(r["statement"])}”{crop}{pg}</div>'
+                f'<div style="margin-bottom:4px"><b>Plan:</b> “{ui.esc(_plain(r["statement"]))}”{crop}{pg}</div>'
                 f'<div><b>Data now:</b> {ui.esc(why)}</div>'
-                + (f'<div style="margin-top:4px"><b>Fix:</b> {ui.esc(_first(_fix_only(fixes.get(r["claim_id"]))))} '
+                + (f'<div style="margin-top:4px"><b>Fix:</b> {ui.esc(_plain(_first(_fix_only(fixes.get(r["claim_id"])))))} '
                    f'<span style="color:#6B7F8C">(AI suggestion)</span></div>'
                    if fixes.get(r["claim_id"]) else "") + '</div>')
 
@@ -416,7 +448,7 @@ def render(ctx):
         plan_link_button(st_, code, "Open the plan PDF")
     with c3:
         st.write("")
-        st.button("All claims in Plan Audit", on_click=ui.goto, args=("Plan Audit", code, code), **ui.STRETCH, key="de_go_audit")
+        st.button("See every claim", on_click=ui.goto, args=("Plan Audit", code, code), **ui.STRETCH, key="de_go_audit")
     with st.expander("What do Still holds, Out of date and Can't tell mean?"):
         ui.md(GLOSSARY)
 
@@ -463,14 +495,7 @@ def render(ctx):
                       f"{ui.esc(name)}'s monsoon is now {abs(ch0):.0f}% {'wetter' if ch0 > 0 else 'drier'} than the plan assumes "
                       f"({summ['old_mean']:,.0f} mm → {summ['recent_mean']:,.0f} mm a season).")
         ui.show_chart(_simple_rain_chart(rain, summ))
-        if summ is not None:
-            ch = summ["change_pct"]
-            word = "" if ch is None else ("about the same" if abs(ch) < 5 else ("drier now" if ch < 0 else "wetter now"))
-            ui.cards([
-                {"label": "1981-2010 average", "value": ui.fmt_num(summ["old_mean"], 0, " mm")},
-                {"label": "2011-2025 average", "value": ui.fmt_num(summ["recent_mean"], 0, " mm")},
-                {"label": "Change", "value": ui.fmt_signed(ch), "sub": word, "tone": "amber" if (ch is not None and ch < -5) else "teal"},
-            ])
+        if summ is not None:  # the averages and change are already in the takeaway line and on the graph
             dfy = ", ".join(str(y) for y in summ["deficient_years"])
             st.caption(f"Dry years since 2011: {dfy}" if dfy else "No dry years since 2011.")
         if summ["n_old"] < 10 or summ["n_recent"] < 5:
