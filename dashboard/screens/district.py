@@ -144,7 +144,10 @@ def ask_box(ctx, code, name, cl):
     ui.md(f'<div class="ma-card"><div class="ma-section-sub" style="margin:0 0 6px">Question: {ui.esc(res["q"])}</div>{ui.esc(res["answer"])}</div>')
     if res["unmatched"]:
         ui.note("Not in the audit data, so do not trust: " + ui.esc(", ".join(f"{x:g}" for x in res["unmatched"])), "warn")
-    # (internal claim ids of the cited claims are not shown: they mean nothing to a reader)
+    used = ask.cited_ids(res["answer"], res["ids"])
+    if used:  # show plan pages, not internal claim ids
+        pages = sorted({i(p) for p in cl[cl["claim_id"].isin(used)]["page"] if f(p) is not None})
+        st.caption("Claims used: " + (", ".join(f"page {p}" for p in pages) if pages else f"{len(used)} claims") + " of the plan")
 
 
 def _render_old(ctx):
