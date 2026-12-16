@@ -93,25 +93,22 @@ def test_district_not_in_run_is_flagged(monkeypatch):
 def test_plan_audit_filters_and_escaping(monkeypatch):
     at = run_app(monkeypatch)
     goto(at, "Plan Audit")
-    at.radio(key="au_result").set_value("all").run()
-    at.checkbox(key="au_unchecked").check().run()
-    html = " ".join(m.value for m in at.markdown)
-    assert "<script>" not in html and "<b>bold" not in html               # database text is escaped
-    at.radio(key="au_result").set_value("contradicted").run()
-    assert not at.exception
+    for show in ("contradicted", "supported", "not_enough_evidence"):
+        at.radio(key="au_show").set_value(show).run()
+        assert not at.exception
+        html = " ".join(m.value for m in at.markdown)
+        assert "<script>" not in html and "<b>bold" not in html           # database text is escaped
     at.text_input(key="au_text").set_value("no such text anywhere").run()
     assert not at.exception
-    assert any("Nothing matches" in m.value for m in at.markdown)
+    assert any("No lines match" in m.value for m in at.markdown)
 
 
-def test_plan_audit_shows_no_verdict_state(monkeypatch):
+def test_plan_audit_district_without_results(monkeypatch):
     at = run_app(monkeypatch)
     goto(at, "Plan Audit")
-    at.selectbox(key="au_pick").set_value(557).run()                      # claims of the district that is not in the run
-    at.radio(key="au_result").set_value("all").run()
-    at.checkbox(key="au_unchecked").check().run()
+    at.selectbox(key="au_pick").set_value(557).run()                      # the district that is not in the run
     assert not at.exception
-    assert any("Not checked" in m.value for m in at.markdown)
+    assert any("No lines match" in m.value for m in at.markdown)
 
 
 def test_model_evaluation_not_loaded_states(monkeypatch):

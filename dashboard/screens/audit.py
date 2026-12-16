@@ -320,7 +320,7 @@ def _numbers(ctx, row, cited: set) -> pd.DataFrame | None:
                     unit = " days" if m.endswith("_days") else " mm"
                     rows.append({"What": _measure_name(m), "Then": f"{_num(old):g}{unit}" if _num(old) is not None else "",
                                  "Now": f"{_num(new):g}{unit}" if _num(new) is not None else "",
-                                 "Change": (f"{_num(ch):+g}{'%' if unit == ' mm' else unit}" if _num(ch) is not None else ""),
+                                 "Change": (f"{_num(ch):+g}%" if _num(ch) is not None else ""),   # rain changes are stored in %
                                  "Real or chance?": _is_clear(val.get("p_adj", val.get("p_value")))})
             elif r.tool == "crop_area_change":
                 old = val.get("old_mean_ha", val.get("baseline_mean_ha"))
@@ -334,9 +334,9 @@ def _numbers(ctx, row, cited: set) -> pd.DataFrame | None:
                 hit = next((x for x in rk if isinstance(x, dict) and crop and
                             (crop in str(x.get("crop", "")).lower() or str(x.get("crop", "")).lower() in crop)), None)
                 yrs = f"{args.get('first_year', '')}-{args.get('last_year', '')}"
-                rows.append({"What": "Rank among the district's crops", "Then": "",
-                             "Now": (f"{hit.get('rank')} (in {yrs})" if hit else f"not in the top {len(rk)} (in {yrs})"),
-                             "Change": "", "Real or chance?": ""})
+                if hit:  # crop names differ between plan and data (Greengram / Moong), so say nothing when no match is found
+                    rows.append({"What": "Rank among the district's crops", "Then": "", "Now": f"{hit.get('rank')} (in {yrs})",
+                                 "Change": "", "Real or chance?": ""})
             elif r.tool == "monsoon_onset" and val.get("median_doy") is not None:
                 yrs = f"{args.get('first_year', '')}-{args.get('last_year', '')}"
                 col = "Now" if str(args.get("first_year", "")) >= "2011" else "Then"
@@ -435,7 +435,7 @@ def _detail(ctx, row, dt):
         _technical(ctx, row, dt)
 
 
-def render(ctx):
+def _render_v2(ctx):
     st_ = ctx.store
     dt = ctx.dtable
     ui.header("Plan Audit", "Check any line of any plan: what it says, and what the data shows now.")
@@ -512,3 +512,127 @@ def render(ctx):
     row = flt.iloc[pos]
     with right:
         _detail(ctx, row, dt)
+
+
+# ====================================================================================================================
+# Plan Audit as cards (Dec 2026, same look as District Explorer): the lines of a plan grouped by kind, each one in plain words.
+# ====================================================================================================================
+from screens.district import GLOSSARY  # noqa: E402
+
+KIND_ORDER = ["rainfall_normal", "monsoon_onset", "sowing_window", "crop_area", "crop_production", "contingency_crop_change"]
+PER_GROUP = 4
+
+
+def _numbers_line(ctx, row, cited) -> str:
+    """The evidence table squeezed into short 'X: then -> now (change)' lines."""
+    df = _numbers(ctx, row, cited)
+    if df is None:
+        return ""
+    out = []
+    for r in df.to_dict("records"):
+        then, now, ch, sure = r.get("Then", ""), r.get("Now", ""), r.get("Change", ""), r.get("Real or chance?", "")
+        if then and now:
+            core = f"{ui.esc(then)} → <b>{ui.esc(now)}</b>"
+        else:
+            core = f"<b>{ui.esc(then or now)}</b>"
+        extra = ", ".join(x for x in (ch, sure) if x)
+        out.append(f'{ui.esc(r.get("What", ""))}: {core}' + (f' <span style="color:#6B7F8C">({ui.esc(extra)})</span>' if extra else ""))
+    return "<br>".join(out)
+
+
+def _line_card(ctx, row, fixes, url) -> str:
+    label = row["label"] if isinstance(row["label"], str) else None
+    icon, word, color = PLAIN.get(label, ("–", "Not checked", ui.SLATE))
+    tint = {"contradicted": ui.RED_BG, "supported": ui.GREEN_BG, "not_enough_evidence": ui.AMBER_BG}.get(label, "#EEF1F3")
+    pg = i(row["page"]) if pd.notna(row["page"]) else None
+    link = (f' · <a href="{ui.esc(url)}#page={pg}" target="_blank">open page {pg} ↗</a>' if url and pg else (f" · page {pg}" if pg else ""))
+    crop = f" [{ui.esc(row['crop_variant'])}]" if row["crop_variant"] else ""
+    body = [f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">'
+            f'<span class="ma-pill" style="color:{color};background:{tint}"><i>{icon}</i>{word}</span>'
+            f'<span style="font-size:12px;color:#6B7F8C">{link.lstrip(" ·")}</span></div>',
+            f'<div style="margin-bottom:6px"><b>Plan:</b> “{ui.esc(_plain(row["statement"]))}”{crop}</div>']
+    if pd.notna(row["verdict_id"]):
+        d = ctx.store.verdict_detail(int(row["verdict_id"]))
+        detail = d.iloc[0].to_dict() if d is not None and not d.empty else {}
+        cj = ui.parse_json(detail.get("cited_call_ids"))
+        cited = set(cj) if isinstance(cj, list) else set()
+        expl = re.sub(r"\s*\[c\d+\](\[c\d+\])*", "", str(detail.get("explanation") or ""))
+        if expl:
+            body.append(f'<div style="margin-bottom:6px"><b>Data now:</b> {ui.esc(_plain(_first(expl)))}</div>')
+        nums = _numbers_line(ctx, row, cited)
+        if nums:
+            body.append(f'<div style="margin-bottom:6px;padding:6px 10px;background:#F4F7F8;border-radius:8px;font-size:13.5px">{nums}</div>')
+        if label == "contradicted":
+            why = WHY_PLAIN.get(row["reason"]) if isinstance(row["reason"], str) else None
+            if why:
+                body.append(f'<div style="margin-bottom:6px"><b>Why:</b> {why}</div>')
+            fix = fixes.get(row["claim_id"])
+            if fix:
+                body.append(f'<div><b>Fix:</b> {ui.esc(_plain(_first(_fix_only(fix))))} <span style="color:#6B7F8C">(AI suggestion)</span></div>')
+    else:
+        body.append('<div style="color:#6B7F8C">Not checked: general advice, which data cannot prove right or wrong.</div>')
+    return f'<div class="ma-card" style="margin-bottom:10px;border-left:4px solid {color}">' + "".join(body) + "</div>"
+
+
+def render(ctx):
+    st_ = ctx.store
+    dt = ctx.dtable
+    ui.header("Plan Audit", "Every checkable line of a district plan, and what 2011-2025 data says about it.")
+    a = st_.audit_rows(ctx.run_id)
+    if a is None or a.empty:
+        ui.unavailable("claims", "No claims are loaded for Karnataka.", "<code>python db/load.py --claims data/processed</code>")
+        return
+    a = a.copy()
+    a["verdict_key"] = a["label"].fillna("none")
+
+    opts = district_options(dt)
+    if st.session_state.get("audit_code") not in opts and st.session_state.get("sel_code") in opts:
+        st.session_state["audit_code"] = st.session_state["sel_code"]
+    c1, c2 = st.columns([1.2, 2])
+    code = ui.district_select(opts, key="au_pick", label="District", state_key="audit_code", container=c1)
+    text = c2.text_input("Search the plan", placeholder="for example groundnut, rainfall, sowing", key="au_text")
+    with st.expander("What do Still holds, Out of date and Can't tell mean?"):
+        ui.md(GLOSSARY)
+
+    d = a[a["census_code_2011"] == code]
+    checked = d[d["verdict_key"] != "none"]
+    n = {k: int((checked["verdict_key"] == k).sum()) for k in ("contradicted", "supported", "not_enough_evidence")}
+    ui.cards([
+        {"label": "✕ Out of date", "value": ui.fmt_int(n["contradicted"]), "sub": "lines the data now disagrees with", "tone": "red"},
+        {"label": "✓ Still holds", "value": ui.fmt_int(n["supported"]), "sub": "lines the data still agrees with", "tone": "green"},
+        {"label": "? Can't tell", "value": ui.fmt_int(n["not_enough_evidence"]), "sub": "lines the data cannot settle", "tone": "amber"},
+    ])
+    labels = {"contradicted": "✕ Out of date", "supported": "✓ Still holds", "not_enough_evidence": "? Can't tell"}
+    show = st.radio("Show the lines that are", list(labels), format_func=labels.get, horizontal=True, key="au_show")
+
+    view = checked[checked["verdict_key"] == show]
+    if text.strip():
+        view = view[view["statement"].str.lower().str.contains(text.strip().lower(), regex=False, na=False)]
+    if view.empty:
+        ui.note("No lines match. Pick another result above or clear the search.")
+        return
+
+    url = plan_url(st_, code)
+    fixes = _fixes(ctx, code) if show == "contradicted" else {}
+    kinds = [k for k in KIND_ORDER if k in set(view["claim_type"])] + sorted(set(view["claim_type"]) - set(KIND_ORDER))
+    for kind in kinds:
+        g = view[view["claim_type"] == kind].copy()
+        g["_days"] = g["statement"].str.contains("rainy days", case=False, na=False)
+        g = g.sort_values(["_days", "page"])
+        rule = g["rule_type"].dropna()
+        how = HOW_PLAIN.get(str(rule.iloc[0])) if len(rule) else None
+        ui.section(f"{TYPE_NAMES.get(kind, kind)} · {len(g)} line{'s' if len(g) != 1 else ''}",
+                   f"How we checked: {how}" if how else "")
+        for _, r in g.head(PER_GROUP).iterrows():
+            ui.md(_line_card(ctx, r, fixes, url))
+        if len(g) > PER_GROUP:
+            with st.expander(f"Show {len(g) - PER_GROUP} more {TYPE_NAMES.get(kind, kind).lower()} lines"):
+                for _, r in g.iloc[PER_GROUP:].iterrows():
+                    ui.md(_line_card(ctx, r, fixes, url))
+
+    st.write("")
+    # a toggle, not an expander: the technical view has expanders of its own, and Streamlit does not allow nesting them
+    if st.toggle("Show technical details for reviewers (how the system decided one line)", key="au_tech_on"):
+        pick_rows = view.reset_index(drop=True)
+        k = st.selectbox("Line", range(len(pick_rows)), format_func=lambda j: _plain(pick_rows.loc[j, "statement"])[:110], key=f"au_tech_{code}_{show}")
+        _technical(ctx, pick_rows.loc[k], dt)

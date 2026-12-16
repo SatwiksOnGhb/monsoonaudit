@@ -349,17 +349,18 @@ def _fixes(ctx, code) -> dict:
     dr = ctx.store.drafts(ctx.run_id, code)
     if dr is None or dr.empty:
         return {}
-    txt = {r.claim_id: r.update_text for r in dr.itertuples() if r.update_text}
+    ok = lambda t: isinstance(t, str) and t.strip() and t.strip().lower() != "nan"
+    txt = {r.claim_id: r.update_text for r in dr.itertuples() if ok(r.update_text)}
     out = {}
     for r in dr.itertuples():
-        t = r.update_text or txt.get(r.same_as)
+        t = r.update_text if ok(r.update_text) else txt.get(r.same_as)
         if t and r.claim_id not in out:
             out[r.claim_id] = t
     return out
 
 
 _DOY = re.compile(r"(?:day of year\s+(\d{1,3})(?:\.0)?)|(?:(\d{1,3})(?:\.0)?\s*\(day of year\))")
-_WIN = re.compile(r"\b(\d{2,3}) to (\d{2,3})\b")
+_WIN = re.compile(r"\b(\d{2,3})\s*(?:to|–|-)\s*(\d{2,3})\b")
 _WORDS = [("the top_crops list", "the top crops"), ("top_crops list", "top crops"), ("top_crops ranking", "top crops"), ("top_crops", "top crops"),
           ("'000 ha", " thousand hectares"), ("recent_mean_ha", "recent area"), ("change_pct", "change"),
           ("drought_shift", "late-monsoon change"), ("shift_pp", "change"), ("recent window", "recent years")]
