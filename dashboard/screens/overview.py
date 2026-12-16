@@ -419,6 +419,9 @@ def render(ctx):
          "sub": f'{ui.fmt_int(i(ctx.info["verdicts"]))} checks in all, as one claim can name several crops', "tone": "teal"},
     ])
     _verdict_cards(ctx.info)
+    with st.expander("What do Still holds, Out of date and Can't tell mean?"):
+        from screens.district import GLOSSARY
+        ui.md(GLOSSARY)
 
     shapes = st_.district_shapes()
     left, right = st.columns([1.55, 1], gap="large")

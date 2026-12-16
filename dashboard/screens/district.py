@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import altair as alt
 import pandas as pd
@@ -112,7 +113,8 @@ def ask_box(ctx, code, name, cl):
         st.caption("Claims used: " + ", ".join(used))
 
 
-def render(ctx):
+def _render_old(ctx):
+    """The previous District Explorer layout, kept unused so any part can be brought back."""
     st_ = ctx.store
     dt = ctx.dtable
     opts = district_options(dt)
@@ -232,3 +234,157 @@ def render(ctx):
 
         if os.environ.get("EL_DISABLE_ASK") != "1":  # the online version has no model
             ask_box(ctx, code, name, cl)
+
+
+# ====================================================================================================================
+# Simplified District Explorer (Dec 2026): one district in three steps, in plain words.
+# ====================================================================================================================
+TYPE_NAMES = {"rainfall_normal": "Normal rainfall", "monsoon_onset": "Monsoon start date", "monsoon_cessation": "Monsoon end date",
+              "crop_area": "Crop area", "crop_production": "Crop output", "sowing_window": "Sowing dates",
+              "contingency_crop_change": "Late-monsoon crop advice", "contingency_measure": "General advice",
+              "hazard_proneness": "Drought / flood risk"}
+PLAIN = {"supported": ("✓", "Still holds", ui.GREEN), "contradicted": ("✕", "Out of date", ui.RED),
+         "not_enough_evidence": ("?", "Can't tell from data", ui.AMBER)}
+_TAG = re.compile(r"\s*\[c\d+\](\[c\d+\])*")
+
+GLOSSARY = (
+    '<div class="ma-card" style="font-size:13.5px;line-height:1.6">'
+    '<b>What the words mean</b><br>'
+    f'<b style="color:{ui.GREEN}">✓ Still holds</b>: what the plan says matches the 2011-2025 data (for example, a crop it calls major is still widely grown).<br>'
+    f'<b style="color:{ui.RED}">✕ Out of date</b>: the 2011-2025 data now disagrees (for example, a crop\'s area fell by more than half, '
+    'or a rainfall figure is off by 20% or more).<br>'
+    f'<b style="color:{ui.AMBER}">? Can\'t tell from data</b>: the data cannot settle it either way (mostly "if the monsoon is late, sow crop X" advice).<br>'
+    '<b>How sure</b>: high, medium or low, from how many claims ended as "can\'t tell" (under 20%, up to 40%, more than 40%).<br>'
+    '<b>Claim</b>: one factual sentence taken from the plan PDF. A claim that names several crops is checked once per crop.</div>')
+
+
+def _summary_card(row) -> str:
+    s, c, n = i(row["supported"]), i(row["contradicted"]), i(row["not_enough_evidence"])
+    d, tot = calc.decided(s, c), s + c + n
+    fr = f(row["freshness_score"])
+    conf = row["confidence"] if isinstance(row["confidence"], str) else None
+    val = f"{fr:.0f}%" if fr is not None else '<span style="color:#6B7F8C">Too few to say</span>'
+    sub = (f"{s} of the {d} claims the data could settle still hold." if fr is not None
+           else f"Only {d} claims could be settled; at least {calc.MIN_DECIDED} are needed for a %.")
+    sure = f'<div class="sub" style="margin-top:6px">How sure: <b>{ui.esc(conf)}</b> ({n} of {tot} can\'t tell)</div>' if conf else ""
+    bar = ui.stacked_bar([(PLAIN[k][1], v, PLAIN[k][2]) for k, v in (("supported", s), ("contradicted", c), ("not_enough_evidence", n))])
+    return (f'<div class="ma-metric t-teal"><div class="lab">Plan still holds</div><div class="val">{val}</div>{ui.gauge(fr)}'
+            f'<div class="sub">{sub}</div>{sure}</div><div style="height:8px"></div>{bar}')
+
+
+def _out_of_date(ctx, code, limit=6):
+    """The out-of-date claims as short 'plan says / data shows' cards."""
+    get = getattr(ctx.store, "claims", None)
+    cl = get(ctx.run_id, int(code)) if get else None
+    if cl is None or cl.empty or "explanation" not in cl:
+        return
+    bad = cl[cl["label"] == "contradicted"].copy()
+    if bad.empty:
+        ui.note("Nothing in this plan was found out of date.")
+        return
+    order = {"rainfall_normal": 0, "monsoon_onset": 1, "sowing_window": 2, "crop_area": 3}
+    bad["_o"] = bad["claim_type"].map(order).fillna(9)
+    bad["_days"] = bad["statement"].str.contains("rainy days", case=False)        # rainfall amounts before rainy-day counts
+    bad = bad.sort_values(["_o", "_days", "page"])
+    bad["_k"] = bad.groupby("claim_type").cumcount()                                 # mix the kinds: one of each first
+    bad = bad.sort_values(["_k", "_o", "_days", "page"])
+
+    def card(r):
+        why = _TAG.sub("", str(r["explanation"] or "")).strip()
+        crop = f" [{ui.esc(r['crop_variant'])}]" if isinstance(r.get("crop_variant"), str) and r["crop_variant"] else ""
+        pg = f' <span style="color:#6B7F8C">(page {i(r["page"])})</span>' if f(r["page"]) is not None else ""
+        return ('<div class="ma-card" style="margin-bottom:8px">'
+                f'<div class="ma-section-sub" style="margin:0 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase">'
+                f'{ui.esc(TYPE_NAMES.get(r["claim_type"], r["claim_type"]))}</div>'
+                f'<div style="margin-bottom:4px"><b>The plan says:</b> “{ui.esc(r["statement"])}”{crop}{pg}</div>'
+                f'<div><b>The data shows:</b> {ui.esc(why)}</div></div>')
+
+    st.caption(f"{len(bad)} out-of-date claims. One of each kind first.")
+    for _, r in bad.head(limit).iterrows():
+        ui.md(card(r))
+    if len(bad) > limit:
+        with st.expander(f"Show the other {len(bad) - limit}"):
+            for _, r in bad.iloc[limit:].iterrows():
+                ui.md(card(r))
+
+
+def render(ctx):
+    st_ = ctx.store
+    dt = ctx.dtable
+    opts = district_options(dt)
+    ui.header("District Explorer", "One district's plan, in three steps: how current it is, how the rain has changed, and what needs updating.")
+    c1, c2, c3 = st.columns([2, 1, 1])
+    code = ui.district_select(opts, key="de_pick", label="District", container=c1)
+    row = dt[dt["census_code_2011"] == code].iloc[0]
+    with c2:
+        st.write("")
+        plan_link_button(st_, code, "Open the plan PDF")
+    with c3:
+        st.write("")
+        st.button("All claims in Plan Audit", on_click=ui.goto, args=("Plan Audit", code, code), **ui.STRETCH, key="de_go_audit")
+    with st.expander("What do Still holds, Out of date and Can't tell mean?"):
+        ui.md(GLOSSARY)
+
+    in_run = bool(row["in_run"])
+    name = str(row["district_name"])
+
+    # ① how current
+    ui.section(f"1. How current is {name}'s plan?")
+    if not in_run:
+        ui.note("This district is not in the selected run yet, so it has no results. The rainfall history below does not depend on the run.", "warn")
+    else:
+        ui.md(_summary_card(row))
+
+    # ② rainfall
+    ui.section("2. Has the rain changed?",
+               "Total June-September rain each year. Red dots: recent years with less than 80% of the old average (dry years).")
+    rain = st_.rainfall(name)
+    rain = rain if rain is not None else pd.DataFrame(columns=["year", "jjas_mm"])
+    if rain.empty:
+        ui.unavailable("rainfall series", f"No June-September series was found for {ui.esc(name)}.", "daily rainfall loaded for this district (<code>db/load.py --p1</code>)")
+    else:
+        summ = calc.rainfall_summary(rain)
+        lc, rc = st.columns([2.2, 1], gap="large")
+        with lc:
+            ui.show_chart(rainfall_chart(rain, summ))
+        with rc:
+            ch = summ["change_pct"]
+            word = "" if ch is None else ("about the same" if abs(ch) < 5 else ("drier now" if ch < 0 else "wetter now"))
+            ui.cards([
+                {"label": "1981-2010 average", "value": ui.fmt_num(summ["old_mean"], 0, " mm")},
+                {"label": "2011-2025 average", "value": ui.fmt_num(summ["recent_mean"], 0, " mm")},
+                {"label": "Change", "value": ui.fmt_signed(ch), "sub": word, "tone": "amber" if (ch is not None and ch < -5) else "teal"},
+            ])
+            dfy = ", ".join(str(y) for y in summ["deficient_years"])
+            st.caption(f"Dry years since 2011: {dfy}" if dfy else "No dry years since 2011.")
+        if summ["n_old"] < 10 or summ["n_recent"] < 5:
+            ui.note(f"Short series: {summ['n_old']} old and {summ['n_recent']} recent years, so treat the change with care.", "warn")
+
+    # ③ what is out of date
+    if in_run:
+        ui.section("3. What in this plan is out of date?", "Each card: a sentence from the plan, and what 2011-2025 data shows instead.")
+        _out_of_date(ctx, code)
+
+        cl = claims_for(ctx, code)
+        with st.expander(f"See all {len(cl)} checked claims"):
+            if cl.empty:
+                st.caption("No checked claims for this district in this run.")
+            else:
+                tab = pd.DataFrame({"Result": cl["label"].map(lambda k: " ".join(PLAIN.get(k, ("", k, ""))[:2])),
+                                    "Type": cl["claim_type"].map(lambda t: TYPE_NAMES.get(t, t)), "Claim": cl["Claim"], "Page": cl["page"]})
+                ui.show_df(tab)
+
+        dr = st_.drafts(ctx.run_id, code)
+        if dr is not None and not dr.empty:
+            ui.section("Suggested updates", "Written by AI from the results above. Nobody has reviewed them: suggestions only, not advice.")
+            texts = [r for r in dr.itertuples() if r.update_text]
+            for r in texts[:5]:
+                ui.md(f'<div class="ma-card" style="margin-bottom:8px">{ui.esc(r.update_text)}</div>')
+            if len(texts) > 5:
+                with st.expander(f"Show {len(texts) - 5} more"):
+                    for r in texts[5:]:
+                        ui.md(f'<div class="ma-card" style="margin-bottom:8px">{ui.esc(r.update_text)}</div>')
+
+        if os.environ.get("EL_DISABLE_ASK") != "1":  # the online version has no model
+            with st.expander("Ask a question about this district (uses the local AI model)"):
+                ask_box(ctx, code, name, cl)

@@ -69,8 +69,8 @@ def test_district_explorer_never_shows_score_without_decided_and_confidence(monk
     at = run_app(monkeypatch)
     goto(at, "District Explorer")
     text = " ".join(m.value for m in at.markdown)
-    assert "Freshness score" in text and "Confidence" in text and "Decided verdicts" in text
-    assert "26 supported ÷ 32 decided" in text                           # formula uses the decided count
+    assert "Plan still holds" in text and "How sure" in text           # the % never appears without how sure
+    assert "26 of the 32 claims the data could settle" in text           # and is stated with the decided count
 
 
 def test_unscored_district_says_why(monkeypatch):
@@ -79,7 +79,7 @@ def test_unscored_district_says_why(monkeypatch):
     at.selectbox(key="de_pick").set_value(556).run()                      # Bagalkot: only 10 decided... fake has freshness None
     assert not at.exception
     text = " ".join(m.value for m in at.markdown)
-    assert "Not scored" in text
+    assert "Too few to say" in text
 
 
 def test_district_not_in_run_is_flagged(monkeypatch):
