@@ -39,7 +39,7 @@ def yearly(d: pd.DataFrame) -> pd.DataFrame:
     return g
 
 
-def metric_chart(g: pd.DataFrame, col: str, title: str, color: str):
+def metric_chart(g: pd.DataFrame, col: str, title: str, color: str, height=None):
     # one explicit x range for both layers; otherwise the shaded bands pull the axis down to zero
     lo = min(float(g["start_year"].min()), LO_O - 0.5, LO_R - 0.5) if len(g) else LO_O - 0.5
     hi = max(float(g["start_year"].max()), HI_O + 0.5, HI_R + 0.5) if len(g) else HI_R + 0.5
@@ -54,12 +54,12 @@ def metric_chart(g: pd.DataFrame, col: str, title: str, color: str):
     line = alt.Chart(d).mark_line(color=color, strokeWidth=2, point=alt.OverlayMarkDef(color=color, filled=True, size=40, opacity=1)).encode(
         x=x, y=alt.Y(f"{col}:Q", title=title, scale=alt.Scale(zero=True)),
         tooltip=[alt.Tooltip("start_year:Q", title="Crop year (start)", format="d"), alt.Tooltip(f"{col}:Q", title=title, format=",.2f")])
-    return alt.layer(shade, line).properties(height=ui.plot_h(170) - 40)  # no legend here: the caption below names the two shaded windows
+    return alt.layer(shade, line).properties(height=height or ui.plot_h(170) - 40)  # no legend here: the caption below names the two shaded windows
 
 
 def window_table(g: pd.DataFrame) -> pd.DataFrame:
     rows = []
-    for col, name, nd in (("area", "Area (hectares)", 0), ("production", "Production (tonnes)", 0), ("yield_t_ha", "Yield (tonnes per hectare)", 2)):
+    for col, name, nd in (("area", "Area (hectares)", 0),):
         w = calc.crop_window_means(g, col)
         rows.append({"Measure": name, f"Mean, {WINDOW_OLD}": None if w["old"] is None else round(w["old"], nd),
                      f"Mean, {WINDOW_RECENT}": None if w["recent"] is None else round(w["recent"], nd),
@@ -68,7 +68,11 @@ def window_table(g: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+DUPLICATE_NAMES = ["Arcanut (Processed)", "Dry Ginger"]  # same rows as Arecanut and Ginger in the source data
+
+
 def top_crops(d: pd.DataFrame, n=15) -> pd.DataFrame:
+    d = d[~d["crop_name"].isin(DUPLICATE_NAMES)]
     g = d.groupby(["crop_name", "start_year"])["area"].sum(min_count=1).reset_index()
     old = g[(g["start_year"] >= LO_O) & (g["start_year"] <= HI_O)].groupby("crop_name")["area"].mean()
     rec = g[(g["start_year"] >= LO_R) & (g["start_year"] <= HI_R)].groupby("crop_name")["area"].mean()
@@ -76,7 +80,10 @@ def top_crops(d: pd.DataFrame, n=15) -> pd.DataFrame:
     out["change"] = (out["recent"] / out["old"] - 1) * 100
     out = out.sort_values("recent", ascending=False, na_position="last").head(n).reset_index()
     out.columns = ["Crop", f"Mean area, {WINDOW_OLD} (ha)", f"Mean area, {WINDOW_RECENT} (ha)", "Change (%)"]
-    return out.round(1)
+    for col in out.columns[1:3]:  # whole hectares
+        out[col] = out[col].round(0).astype("Int64")
+    out["Change (%)"] = out["Change (%)"].round(1)
+    return out
 
 
 def render(ctx):
@@ -100,7 +107,8 @@ def render(ctx):
     dist = c1.selectbox("District", [ALL_D] + districts, index=(districts.index(cur) + 1) if cur in districts else 0, key="cr_district")
     d1 = d if dist == ALL_D else d[d["district_name"] == dist]
     season = c2.selectbox("Season", [ALL_S] + sorted(d1["season"].dropna().unique()), key="cr_season")
-    d2 = d1 if season == ALL_S else d1[d1["season"] == season]
+    # "Total" rows already add up the seasons, so leave them out when all seasons are added together (no double count)
+    d2 = d1[d1["season"] != "Total"] if season == ALL_S else d1[d1["season"] == season]
     order = d2.groupby("crop_name")["area"].sum(min_count=1).sort_values(ascending=False)
     crops = list(order.index)
     if not crops:
@@ -116,15 +124,8 @@ def render(ctx):
     if dropped:
         ui.note(f"{dropped:,} records use other units than the main one and are left out, because different units cannot be added together.", "warn")
 
-    a, b, c = st.columns(3, gap="medium")
-    with a:
-        ui.show_chart(metric_chart(g, "area", "Area (hectares)", ui.FOREST))
-    with b:
-        ui.show_chart(metric_chart(g, "production", "Production (tonnes)", ui.TEAL))
-    with c:
-        ui.show_chart(metric_chart(g, "yield_t_ha", "Yield (tonnes per hectare)", ui.AMBER))
-    st.caption(f"Shaded: {WINDOW_OLD} (grey) and {WINDOW_RECENT} (amber), the windows the crop rules compare. Years without records are gaps, not zeros. "
-               "Yield is production divided by area, so it stays correct when districts are added together.")
+    ui.show_chart(metric_chart(g, "area", "Area (hectares)", ui.FOREST, height=ui.plot_h(300)))
+    st.caption(f"Shaded: the two windows the crop rules compare, {WINDOW_OLD} (grey) and {WINDOW_RECENT} (amber).")
 
     ui.section("Window comparison", f"Mean of the yearly values inside each window, for {ui.esc(crop)} in {ui.esc(dist)}, {ui.esc(season.lower() if season == ALL_S else season)}.")
     wt = window_table(g)
