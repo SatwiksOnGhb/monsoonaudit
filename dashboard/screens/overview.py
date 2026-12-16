@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import folium
@@ -18,15 +19,19 @@ CONTRA = ["#F6EEE9", "#E3AFA6", "#B5483F", "#7A2A24"]
 RAIN = ["#B7791F", "#EBD9AE", "#F2F4F3", "#B9D3E0", "#2A6F97"]
 
 METRICS = {
-    "freshness_score": {"label": "Freshness", "stops": FRESH, "left": "0 (less fresh)", "right": "100 (more fresh)", "fmt": lambda v: f"{v:.1f}"},
-    "contradicted_pct": {"label": "Contradicted verdicts (%)", "stops": CONTRA, "left": "0%", "right": "", "fmt": lambda v: f"{v:.1f}%"},
-    "rainfall_change_pct": {"label": "June-Sep rainfall change (%)", "stops": RAIN, "left": "drier", "right": "wetter", "fmt": lambda v: f"{v:+.1f}%"},
+    "freshness_score": {"label": "Plan still holds (%)", "stops": FRESH, "left": "0% hold", "right": "100% hold", "fmt": lambda v: f"{v:.0f}%"},
+    "contradicted_pct": {"label": "Out of date (%)", "stops": CONTRA, "left": "0%", "right": "", "fmt": lambda v: f"{v:.0f}%"},
+    "rainfall_change_pct": {"label": "June-Sep rain change", "stops": RAIN, "left": "drier", "right": "wetter", "fmt": lambda v: f"{v:+.1f}%"},
 }
 METRIC_HELP = {
-    "freshness_score": "Share of decided verdicts the data supports: supported ÷ (supported + contradicted). Needs at least 5 decided verdicts.",
-    "contradicted_pct": "Contradicted verdicts as a share of all verdicts in the district, including not-enough-evidence ones.",
-    "rainfall_change_pct": "Mean June-September rainfall 2011-2025 compared with 1981-2010. This comes from rainfall data only, not from the audit.",
+    "freshness_score": "Of the plan claims that recent data could settle, the share that still hold. Greener = the plan is still right. "
+                       "(Shown only when at least 5 claims could be settled.)",
+    "contradicted_pct": "Share of all checked plan claims that 2011-2025 data shows are out of date. Redder = more of the plan needs updating.",
+    "rainfall_change_pct": "Average June-September rain in 2011-2025 compared with 1981-2010, from IMD rainfall data. "
+                           "Brown = drier now, blue = wetter now.",
 }
+PLAIN = {"supported": "Still holds", "contradicted": "Out of date", "not_enough_evidence": "Can't tell from data"}
+SURE = {"high": "few claims left unsettled", "medium": "some claims left unsettled", "low": "many claims left unsettled"}
 
 
 NO_PLAN_FILE = Path(__file__).resolve().parents[1] / "assets" / "bengaluru_urban_outline.geojson"
@@ -80,10 +85,10 @@ def build_map(shapes: dict, dt: pd.DataFrame, metric: str, sel_code):
             s_, c_, n_ = i(row["supported"]), i(row["contradicted"]), i(row["not_enough_evidence"])
             d_ = calc.decided(s_, c_)
             fr = f(row["freshness_score"])
-            t_fresh = f"{fr:.1f}" if fr is not None else f"not scored ({d_} decided)"
+            t_fresh = f"{fr:.0f}%" if fr is not None else f"too few settled ({d_})"
             t_conf = str(row["confidence"]) if isinstance(row["confidence"], str) else "n/a"
-            t_claims = f"{i(row['claims_checked'])} checked, {i(row['verdicts'])} verdicts"
-            t_verd = f"✓ {s_}   ✕ {c_}   ? {n_}"
+            t_claims = f"{i(row['claims_checked'])} checked"
+            t_verd = f"✓ {s_} hold   ✕ {c_} out of date   ? {n_} can't tell"
         else:
             t_fresh = t_conf = t_claims = t_verd = "-"
         t_metric = spec["fmt"](v) if v is not None else ("not in this run" if not in_run else "no value")
@@ -96,7 +101,7 @@ def build_map(shapes: dict, dt: pd.DataFrame, metric: str, sel_code):
                                                  f".leaflet-tooltip{{border-radius:8px;border:1px solid #D3DBDD;box-shadow:0 2px 8px rgba(14,43,61,.18);color:#1B2A33}}</style>"))
     ui.make_offline(m)
     fields = ["name", "t_metric", "t_fresh", "t_conf", "t_claims", "t_verd"]
-    aliases = ["District", spec["label"], "Freshness", "Confidence", "Claims", "Verdicts"]
+    aliases = ["District", spec["label"], "Plan still holds", "How sure", "Claims", "Results"]
     layer = folium.GeoJson(
         {"type": "FeatureCollection", "features": feats},
         style_function=lambda ft: ({"fillColor": ft["properties"]["fill"], "fillOpacity": 0.9, "color": "#7B8A92", "weight": 1.3,
@@ -118,11 +123,12 @@ def _verdict_cards(info):
     s, c, n = i(info["supported"]), i(info["contradicted"]), i(info["not_enough_evidence"])
     tot = s + c + n
     sh = lambda x: ui.fmt_pct(calc.share(x, tot), 0) + " of verdicts" if tot else ""
+    sh = lambda x: ui.fmt_pct(calc.share(x, tot), 0) + " of all checks" if tot else ""
     ui.cards([
-        {"label": "✓ Supported", "value": ui.fmt_int(s), "sub": sh(s), "tone": "green"},
-        {"label": "✕ Contradicted", "value": ui.fmt_int(c), "sub": sh(c), "tone": "red"},
-        {"label": "? Not enough evidence", "value": ui.fmt_int(n), "sub": sh(n) + ". Left out of the freshness score.", "tone": "amber"},
-        {"label": "Verifier disputed", "value": ui.fmt_int(info["disputed"]), "sub": "Verdicts where the Judge and the code rule check disagreed."},
+        {"label": "✓ Still holds", "value": ui.fmt_int(s), "sub": sh(s) + ". Recent data agrees with the plan.", "tone": "green"},
+        {"label": "✕ Out of date", "value": ui.fmt_int(c), "sub": sh(c) + ". Recent data disagrees with the plan.", "tone": "red"},
+        {"label": "? Can't tell from data", "value": ui.fmt_int(n), "sub": sh(n) + ". The data is too thin to settle it.", "tone": "amber"},
+        # {"label": "Verifier disputed", ...}  (moved out of the Overview: technical, see Model Evaluation)
     ])
 
 
@@ -180,7 +186,8 @@ def _run_card(ctx):
         ("Run started", when), ("Loaded into database", ldd)])
 
 
-def render(ctx):
+def _render_old(ctx):
+    """The previous Overview layout, kept unused so any part can be brought back."""
     st_ = ctx.store
     dt, info = ctx.dtable, ctx.info
     in_run = dt[dt["in_run"]]
@@ -275,3 +282,193 @@ def render(ctx):
                                   "Claims checked": fmt(format="%d"), "Verdicts": fmt(format="%d")})
         ui.md('<div class="ma-section-sub">"None" under Freshness = fewer than 5 decided verdicts, so no score is given. '
               'Rainfall change is 2011-2025 against 1981-2010 and does not depend on the audit.</div>')
+
+
+# ====================================================================================================================
+# Simplified Overview (Dec 2026): plain words, one headline, one real example, and a district card that follows the map.
+# ====================================================================================================================
+_TAG = re.compile(r"\s*\[c\d+\](\[c\d+\])*")
+
+
+def _headline(ctx) -> str:
+    info, dt = ctx.info, ctx.dtable
+    s, c, n = i(info["supported"]), i(info["contradicted"]), i(info["not_enough_evidence"])
+    tot = s + c + n
+    if not tot:
+        return ""
+    run = dt[dt["in_run"]]
+    worst = run.dropna(subset=["contradicted_pct"]).sort_values("contradicted_pct", ascending=False).head(1)
+    drier = int((dt["rainfall_change_pct"].dropna() < 0).sum())
+    rain_n = int(dt["rainfall_change_pct"].notna().sum())
+    parts = [f"We checked <b>{i(info['districts_in_run'])}</b> district plans against 2011-2025 data. Of <b>{ui.fmt_int(tot)}</b> checks, "
+             f"<b style='color:{ui.GREEN}'>{ui.fmt_int(s)} still hold</b>, <b style='color:{ui.RED}'>{ui.fmt_int(c)} are out of date</b>, "
+             f"and {ui.fmt_int(n)} could not be settled by the data."]
+    if len(worst):
+        w = worst.iloc[0]
+        parts.append(f"Most out of date: <b>{ui.esc(w['district_name'])}</b> ({f(w['contradicted_pct']):.0f}% of its checked claims).")
+    if rain_n:
+        parts.append(f"June-September rain is lower than before 2010 in {drier} of {rain_n} districts.")
+    return '<div class="ma-note" style="font-size:15px;line-height:1.55">' + " ".join(parts) + "</div>"
+
+
+def _in_words(ctx) -> str:
+    """Audit coverage as one sentence (replaces the coverage bar and the claim-type table)."""
+    cs = ctx.store.claim_status_counts(ctx.run_id)
+    if cs.empty:
+        return ""
+    cs = cs[cs["in_run"]]
+    g = lambda k: i(cs.loc[cs["check_status"] == k, "n"].sum())
+    chk, nee, nc = g("checkable"), g("nee_by_rule"), g("not_checkable")
+    total = i(cs["n"].sum())
+    if not total:
+        return ""
+    return (f'<div class="ma-section-sub">Of the <b>{ui.fmt_int(total)}</b> statements in the plans, {ui.fmt_int(nc)} are advice, such as what to sow in a drought. '
+            f'Data cannot prove advice right or wrong, so it is not judged. The other {ui.fmt_int(chk + nee)} are facts (rainfall, crops, sowing dates), '
+            f'and those are what we checked.</div>')
+
+
+def _bar(stops, pos) -> str:
+    """A gauge coloured with the map's own colours, so the card and the map always match."""
+    if pos is None:
+        return ""
+    grad = ", ".join(stops)
+    pos = max(0.0, min(100.0, pos))
+    return (f'<div class="ma-gauge" style="background:linear-gradient(90deg, {grad})"><b style="left:{pos:.1f}%"></b></div>')
+
+
+def _district_card(ctx, row, metric) -> str:
+    """The big number for the selected district. It follows the option chosen for the map."""
+    s, c, n = i(row["supported"]), i(row["contradicted"]), i(row["not_enough_evidence"])
+    tot, d = s + c + n, calc.decided(s, c)
+    spec = METRICS[metric]
+    lo, hi = _scale(metric, ctx.dtable[metric])
+    v = f(row[metric])
+    tone = "teal"
+    if metric == "freshness_score":
+        lab = "Plan still holds"
+        if v is None:
+            val, sub = '<span style="color:#6B7F8C">Too few to say</span>', f"Only {d} claims could be settled by the data; at least {calc.MIN_DECIDED} are needed."
+        else:
+            val, sub = f"{v:.0f}%", f"{s} of the {d} claims the data could settle still hold."
+    elif metric == "contradicted_pct":
+        lab, tone = "Out of date", "red"
+        val = f"{v:.0f}%" if v is not None else "n/a"
+        sub = f"{c} of {tot} checked claims disagree with 2011-2025 data."
+    else:
+        lab, tone = "June-September rain", "teal"
+        rr = ctx.store.rainfall_rule(row["district_name"])
+        val = f"{v:+.1f}%" if v is not None else "n/a"
+        if not rr.empty and f(rr["old_mean_mm"].iloc[0]) is not None:
+            r0 = rr.iloc[0]
+            ch = f(r0["change_pct"]) or 0
+            word = "about the same" if abs(ch) < 5 else ("drier now" if ch < 0 else "wetter now")
+            sub = (f"Average June-Sep rain: {f(r0['old_mean_mm']):.0f} mm in 1981-2010 → {f(r0['recent_mean_mm']):.0f} mm in 2011-2025 "
+                   f"({word}).")
+        else:
+            sub = "No rainfall series for this district."
+    pos = None if v is None else 100 * (v - lo) / (hi - lo)
+    conf = row["confidence"] if isinstance(row["confidence"], str) else None
+    sure = (f'<div class="sub" style="margin-top:6px">How sure: <b>{ui.esc(conf)}</b> ({SURE.get(conf, "")}: '
+            f'{n} of {tot} could not be settled).</div>') if conf and tot and metric != "rainfall_change_pct" else ""
+    return (f'<div class="ma-metric t-{tone}"><div class="lab">{ui.esc(lab)}</div><div class="val">{val}</div>'
+            f'{_bar(spec["stops"], pos)}<div class="sub">{sub}</div>{sure}</div>')
+
+
+def _example(ctx, code) -> None:
+    """One real out-of-date claim from the district, in plain words: what the plan says and what the data shows."""
+    get = getattr(ctx.store, "claims", None)
+    cl = get(ctx.run_id, int(code)) if get else None
+    if cl is None or cl.empty or "explanation" not in cl:
+        return
+    bad = cl[(cl["label"] == "contradicted") & cl["explanation"].notna()].copy()
+    bad = bad[~bad["explanation"].str.contains("100%", regex=False) & ~bad["statement"].str.contains(r"\bis 0(\.0)? ", regex=True)]
+    if bad.empty:
+        return
+    order = {"rainfall_normal": 0, "monsoon_onset": 1, "crop_area": 2, "sowing_window": 3}
+    bad["_o"] = bad["claim_type"].map(order).fillna(9) + (bad["reason"] != "recent_data") * 10
+    ex = bad.sort_values(["_o", "page"]).iloc[0]
+    why = _TAG.sub("", str(ex["explanation"])).strip()
+    ui.md('<div class="ma-card" style="margin-top:10px">'
+          '<div class="ma-section-sub" style="margin:0 0 4px;text-transform:uppercase;letter-spacing:.06em;font-size:11px">Example from this plan</div>'
+          f'<div style="margin-bottom:6px"><b>The plan says:</b> “{ui.esc(ex["statement"])}”'
+          + (f' <span style="color:#6B7F8C">(page {i(ex["page"])})</span>' if f(ex["page"]) is not None else "") + '</div>'
+          f'<div style="margin-bottom:6px"><b>The data shows:</b> {ui.esc(why)}</div>'
+          f'<div><span class="ma-pill" style="color:{ui.RED};background:{ui.RED_BG}"><i>✕</i>Out of date</span> '
+          '→ this line of the plan needs updating.</div></div>')
+
+
+def render(ctx):
+    st_ = ctx.store
+    dt = ctx.dtable
+    ui.header("Are Karnataka's district plans still current?",
+              "Each district has a contingency plan written around 2011. We took the factual claims in those plans "
+              "(normal rainfall, main crops, sowing dates) and checked them against what actually happened in 2011-2025.")
+    ui.md(_headline(ctx))
+
+    extracted_all = i(dt["claims_extracted"].sum())
+    ui.cards([
+        {"label": "District plans", "value": ui.fmt_int(len(dt)), "sub": f'{i(ctx.info["districts_in_run"])} checked', "tone": "teal"},
+        {"label": "Statements in the plans", "value": ui.fmt_int(extracted_all), "sub": "Read automatically from the plan PDFs", "tone": "teal"},
+        {"label": "Claims checked", "value": ui.fmt_int(i(ctx.info["claims_checked"])),
+         "sub": f'{ui.fmt_int(i(ctx.info["verdicts"]))} checks in all, as one claim can name several crops', "tone": "teal"},
+    ])
+    _verdict_cards(ctx.info)
+
+    shapes = st_.district_shapes()
+    left, right = st.columns([1.55, 1], gap="large")
+    with left:
+        ui.section("District map", "Click a district to see its details on the right.")
+        metric = st.radio("Colour districts by", list(METRICS), format_func=lambda k: METRICS[k]["label"], horizontal=True, key="ov_metric",
+                          label_visibility="collapsed")
+        ui.md(f'<div class="ma-section-sub">{ui.esc(METRIC_HELP[metric])}</div>')
+        if not shapes["features"]:
+            ui.unavailable("district map", "No district outlines were found in the <code>districts</code> table for Karnataka.",
+                           "district geometries loaded with <code>db/load.py --p1</code>")
+        else:
+            m, lo, hi = build_map(shapes, dt, metric, st.session_state.get("sel_code"))
+            out = st_folium(m, height=520, width=None, returned_objects=["last_active_drawing"], key="ov_map")
+            clicked = (out or {}).get("last_active_drawing") or {}
+            code = (clicked.get("properties") or {}).get("code")
+            if code is not None and code != st.session_state.get("ov_last_click"):
+                st.session_state["ov_last_click"] = code
+                st.session_state["sel_code"] = int(code)
+            spec = METRICS[metric]
+            mid = ""
+            right_lab = spec["right"] or ui.fmt_num(hi, 0, "%")
+            if metric == "rainfall_change_pct":
+                mid, left_lab, right_lab = "no change", f"{lo:.0f}% (drier)", f"+{hi:.0f}% (wetter)"
+            else:
+                left_lab = spec["left"]
+            ui.ramp(spec["stops"], left_lab, right_lab, mid)
+            if _no_plan_features():
+                ui.md(f'<div class="ma-section-sub">{ui.esc(NO_PLAN_NOTE)}</div>')
+        ui.md(_in_words(ctx))
+        # _coverage(ctx)   (replaced by the sentence above)
+
+    with right:
+        opts = district_options(dt)
+        ui.district_select(opts, key="ov_pick", label="Choose a district (or click the map)", container=st)
+        code = st.session_state.get("sel_code")
+        row = dt[dt["census_code_2011"] == code]
+        if row.empty:
+            ui.note("Click a district on the map, or choose one above.")
+        else:
+            row = row.iloc[0]
+            ui.md(f'<div class="ma-title" style="font-size:21px;margin:6px 0">{ui.esc(row["district_name"])}</div>')
+            if not bool(row["in_run"]):
+                ui.note("This district is not in the selected run yet, so it has no results.", "warn")
+                if metric == "rainfall_change_pct":
+                    ui.md(_district_card(ctx, row, metric))
+            else:
+                ui.md(_district_card(ctx, row, metric))
+                s_, c_, n_ = i(row["supported"]), i(row["contradicted"]), i(row["not_enough_evidence"])
+                ui.md('<div style="height:8px"></div>' + ui.stacked_bar([(PLAIN["supported"], s_, ui.GREEN), (PLAIN["contradicted"], c_, ui.RED),
+                                                                          (PLAIN["not_enough_evidence"], n_, ui.AMBER)]))
+                _example(ctx, row["census_code_2011"])
+            st.write("")
+            c1, c2 = st.columns(2)
+            c1.button("Open District Explorer", on_click=ui.goto, args=("District Explorer", int(row["census_code_2011"])), **ui.STRETCH, key="ov_go_district")
+            c2.button("See all its claims", on_click=ui.goto, args=("Plan Audit", int(row["census_code_2011"]), int(row["census_code_2011"])),
+                      **ui.STRETCH, key="ov_go_audit")
+        # _run_card(ctx)   (technical run details: see Model Evaluation)
+    # "Districts at a glance" table removed: the same numbers now show for the selected district above.

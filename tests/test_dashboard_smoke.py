@@ -47,7 +47,7 @@ def test_overview_numbers_come_from_the_data(monkeypatch):
     text = " ".join(m.value for m in at.markdown)
     assert "District plans" in text and ">3<" in text.replace(" ", "")      # 3 plans in the fake table
     assert "750" in text                                                  # 300 + 250 + 200 claims extracted
-    assert "Claims checked" in text and "Verdicts" in text                # claim count and verdict count are separate cards
+    assert "Claims checked" in text and "Still holds" in text and "Out of date" in text   # plain-word result cards
     assert any("2 of 3" in m.value for m in at.markdown)                  # partial run is stated, not hidden
 
 
