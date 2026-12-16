@@ -35,8 +35,7 @@ SURE = {"high": "few claims left unsettled", "medium": "some claims left unsettl
 
 
 NO_PLAN_FILE = Path(__file__).resolve().parents[1] / "assets" / "bengaluru_urban_outline.geojson"
-NO_PLAN_NOTE = ("Bengaluru Urban (dashed outline) has no ICAR-CRIDA plan, so it is not audited and not counted. "
-                "Its outline is approximate: the boundary file has no shape for it, so it is drawn as the gap between its neighbours.")
+NO_PLAN_NOTE = "Dashed outline: Bengaluru Urban has no plan, so it is not checked (outline approximate)."
 
 
 def _no_plan_features() -> list[dict]:
@@ -88,7 +87,7 @@ def build_map(shapes: dict, dt: pd.DataFrame, metric: str, sel_code):
             t_fresh = f"{fr:.0f}%" if fr is not None else f"too few settled ({d_})"
             t_conf = str(row["confidence"]) if isinstance(row["confidence"], str) else "n/a"
             t_claims = f"{i(row['claims_checked'])} checked"
-            t_verd = f"✓ {s_} hold   ✕ {c_} out of date   ? {n_} can't tell"
+            t_verd = f"✓ {s_}  ✕ {c_}  ? {n_}"
         else:
             t_fresh = t_conf = t_claims = t_verd = "-"
         t_metric = spec["fmt"](v) if v is not None else ("not in this run" if not in_run else "no value")
@@ -100,8 +99,8 @@ def build_map(shapes: dict, dt: pd.DataFrame, metric: str, sel_code):
     m.get_root().header.add_child(folium.Element(f"<style>.leaflet-container{{background:#E8EEEE;font-family:Inter,'Segoe UI',system-ui,sans-serif}}"
                                                  f".leaflet-tooltip{{border-radius:8px;border:1px solid #D3DBDD;box-shadow:0 2px 8px rgba(14,43,61,.18);color:#1B2A33}}</style>"))
     ui.make_offline(m)
-    fields = ["name", "t_metric", "t_fresh", "t_conf", "t_claims", "t_verd"]
-    aliases = ["District", spec["label"], "Plan still holds", "How sure", "Claims", "Results"]
+    fields = ["name", "t_metric", "t_verd"]
+    aliases = ["District", spec["label"], "Results"]
     layer = folium.GeoJson(
         {"type": "FeatureCollection", "features": feats},
         style_function=lambda ft: ({"fillColor": ft["properties"]["fill"], "fillOpacity": 0.9, "color": "#7B8A92", "weight": 1.3,
@@ -127,7 +126,8 @@ def _verdict_cards(info):
     ui.cards([
         {"label": "✓ Still holds", "value": ui.fmt_int(s), "sub": sh(s) + ". Recent data agrees with the plan.", "tone": "green"},
         {"label": "✕ Out of date", "value": ui.fmt_int(c), "sub": sh(c) + ". Recent data disagrees with the plan.", "tone": "red"},
-        {"label": "? Can't tell from data", "value": ui.fmt_int(n), "sub": sh(n) + ". The data is too thin to settle it.", "tone": "amber"},
+        {"label": "? Can't tell from data", "value": ui.fmt_int(n), "sub": sh(n) + ". Mostly the plans' \"if the monsoon is late, sow crop X\" advice: "
+                                                                          "crop records cannot show whether that switch helps.", "tone": "amber"},
         # {"label": "Verifier disputed", ...}  (moved out of the Overview: technical, see Model Evaluation)
     ])
 
@@ -300,15 +300,13 @@ def _headline(ctx) -> str:
     worst = run.dropna(subset=["contradicted_pct"]).sort_values("contradicted_pct", ascending=False).head(1)
     drier = int((dt["rainfall_change_pct"].dropna() < 0).sum())
     rain_n = int(dt["rainfall_change_pct"].notna().sum())
-    parts = [f"We checked <b>{i(info['districts_in_run'])}</b> district plans against 2011-2025 data. Of <b>{ui.fmt_int(tot)}</b> checks, "
-             f"<b style='color:{ui.GREEN}'>{ui.fmt_int(s)} still hold</b>, <b style='color:{ui.RED}'>{ui.fmt_int(c)} are out of date</b>, "
-             f"and {ui.fmt_int(n)} could not be settled by the data."]
+    parts = []
     if len(worst):
         w = worst.iloc[0]
-        parts.append(f"Most out of date: <b>{ui.esc(w['district_name'])}</b> ({f(w['contradicted_pct']):.0f}% of its checked claims).")
+        parts.append(f"Most out of date: <b>{ui.esc(w['district_name'])}</b> ({f(w['contradicted_pct']):.0f}% of its checks).")
     if rain_n:
         parts.append(f"June-September rain is lower than before 2010 in {drier} of {rain_n} districts.")
-    return '<div class="ma-note" style="font-size:15px;line-height:1.55">' + " ".join(parts) + "</div>"
+    return ('<div class="ma-note" style="font-size:15px;line-height:1.55">' + " ".join(parts) + "</div>") if parts else ""
 
 
 def _in_words(ctx) -> str:
@@ -318,13 +316,22 @@ def _in_words(ctx) -> str:
         return ""
     cs = cs[cs["in_run"]]
     g = lambda k: i(cs.loc[cs["check_status"] == k, "n"].sum())
-    chk, nee, nc = g("checkable"), g("nee_by_rule"), g("not_checkable")
+    nc = g("not_checkable")
     total = i(cs["n"].sum())
     if not total:
         return ""
-    return (f'<div class="ma-section-sub">Of the <b>{ui.fmt_int(total)}</b> statements in the plans, {ui.fmt_int(nc)} are advice, such as what to sow in a drought. '
-            f'Data cannot prove advice right or wrong, so it is not judged. The other {ui.fmt_int(chk + nee)} are facts (rainfall, crops, sowing dates), '
-            f'and those are what we checked.</div>')
+    return (f'<div class="ma-section-sub">About {calc.share(nc, total):.0f}% of the statements in the plans are general advice '
+            f'(such as how to save water in a drought). Data cannot prove that right or wrong, so it is not judged; '
+            f'everything else is what we checked.</div>')
+
+
+def _ramp(colors, left, right, mid="", show_missing=False) -> None:
+    """Map legend. Only names the grey 'too few to say' colour where it can occur (the % still holds view)."""
+    grad = ", ".join(colors)
+    miss = (f'<div class="ma-legend" style="margin-top:4px"><span style="--c:{ui.NO_DATA}">Grey: too few settled claims to give a %</span></div>'
+            if show_missing else "")
+    ui.md(f'<div class="ma-legend-map"><div class="ma-ramp" style="background:linear-gradient(90deg,{grad})"></div>'
+          f'<div class="ma-ramp-lab"><span>{ui.esc(left)}</span><span>{ui.esc(mid)}</span><span>{ui.esc(right)}</span></div>{miss}</div>')
 
 
 def _bar(stops, pos) -> str:
@@ -368,8 +375,7 @@ def _district_card(ctx, row, metric) -> str:
             sub = "No rainfall series for this district."
     pos = None if v is None else 100 * (v - lo) / (hi - lo)
     conf = row["confidence"] if isinstance(row["confidence"], str) else None
-    sure = (f'<div class="sub" style="margin-top:6px">How sure: <b>{ui.esc(conf)}</b> ({SURE.get(conf, "")}: '
-            f'{n} of {tot} could not be settled).</div>') if conf and tot and metric != "rainfall_change_pct" else ""
+    sure = (f'<div class="sub" style="margin-top:6px">How sure: <b>{ui.esc(conf)}</b> ({n} of {tot} unsettled)</div>') if conf and tot and metric != "rainfall_change_pct" else ""
     return (f'<div class="ma-metric t-{tone}"><div class="lab">{ui.esc(lab)}</div><div class="val">{val}</div>'
             f'{_bar(spec["stops"], pos)}<div class="sub">{sub}</div>{sure}</div>')
 
@@ -407,7 +413,7 @@ def render(ctx):
 
     extracted_all = i(dt["claims_extracted"].sum())
     ui.cards([
-        {"label": "District plans", "value": ui.fmt_int(len(dt)), "sub": f'{i(ctx.info["districts_in_run"])} checked', "tone": "teal"},
+        {"label": "District plans", "value": ui.fmt_int(len(dt)), "sub": "One per district, written around 2011", "tone": "teal"},
         {"label": "Statements in the plans", "value": ui.fmt_int(extracted_all), "sub": "Read automatically from the plan PDFs", "tone": "teal"},
         {"label": "Claims checked", "value": ui.fmt_int(i(ctx.info["claims_checked"])),
          "sub": f'{ui.fmt_int(i(ctx.info["verdicts"]))} checks in all, as one claim can name several crops', "tone": "teal"},
@@ -439,7 +445,7 @@ def render(ctx):
                 mid, left_lab, right_lab = "no change", f"{lo:.0f}% (drier)", f"+{hi:.0f}% (wetter)"
             else:
                 left_lab = spec["left"]
-            ui.ramp(spec["stops"], left_lab, right_lab, mid)
+            _ramp(spec["stops"], left_lab, right_lab, mid, show_missing=metric == "freshness_score")
             if _no_plan_features():
                 ui.md(f'<div class="ma-section-sub">{ui.esc(NO_PLAN_NOTE)}</div>')
         ui.md(_in_words(ctx))
