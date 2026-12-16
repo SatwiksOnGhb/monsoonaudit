@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 
 import pandas as pd
 import streamlit as st
@@ -9,6 +10,7 @@ import streamlit as st
 import calc
 import ui
 from screens.district import plan_link_button, plan_url
+from screens.district import PLAIN, TYPE_NAMES, _first, _fix_only, _fixes, _plain, _date
 from screens.shared import district_options, f, i
 
 CHECK_LABELS = {"checkable": "Checkable", "nee_by_rule": "Not enough evidence by rule", "not_checkable": "Not checkable"}
@@ -207,7 +209,8 @@ def detail_panel(ctx, row, dt):
         trail(row, detail, ev, cited)
 
 
-def render(ctx):
+def _render_old(ctx):
+    """The previous Plan Audit layout, kept unused so any part can be brought back."""
     st_ = ctx.store
     dt = ctx.dtable
     ui.header("Plan Audit", "Every claim taken from a plan, with its verdict and the evidence behind it. Pick a row to see why it got that verdict.")
@@ -239,3 +242,273 @@ def render(ctx):
     row = flt.iloc[pos]
     with right:
         detail_panel(ctx, row, dt)
+
+
+# ====================================================================================================================
+# Simplified Plan Audit (Dec 2026): pick a line from a plan, see in plain words what the data says about it.
+# The technical trail (evidence, rule vs Judge, audit trail) is kept in one closed box.
+# ====================================================================================================================
+RESULT_OPTS = {"contradicted": "✕ Out of date", "supported": "✓ Still holds", "not_enough_evidence": "? Can't tell", "all": "All"}
+WHY_PLAIN = {"recent_data": "Things have changed since the plan was written.",
+             "plan_figure": "The plan's number was already off when it was written (compared with 1981-2010 data)."}
+HOW_PLAIN = {
+    "rainfall_normal": "The plan's figure should be within 20% of the 1981-2010 average, and rain since 2011 should not have "
+                       "moved by 10% or more (unless that move could be chance).",
+    "onset_normal": "The plan's monsoon start should be within 14 days of the usual 1981-2010 start.",
+    "normal_crop": "A crop the plan calls major should still be in the district's top 10 crops, and its area should not have halved.",
+    "sowing_window": "For Kharif crops, the monsoon now usually starts within 7 days of the plan's sowing window. "
+                     "Rabi and summer windows cannot be checked with rain data.",
+    "recommended_action": "The crop the plan recommends for a late monsoon should still be grown and do better in late years. "
+                          "Usually the data cannot tell.",
+}
+MEASURE_NAMES = {"jjas_total": "June-Sep rain", "annual_total": "Yearly rain", "onset_day": "Monsoon start"}
+
+
+def _measure_name(m: str) -> str:
+    if not m:
+        return "Value"
+    if m in MEASURE_NAMES:
+        return MEASURE_NAMES[m]
+    t = m.replace("_total", " rain").replace("_", " ") if "rainy" in m else m.replace("_total", " rain").replace("_days", " rainy days").replace("_", " ")
+    return t[:1].upper() + t[1:]
+
+
+def _num(x, nd=1):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return round(v, nd)
+
+
+def _is_clear(p) -> str:
+    v = _num(p, 4)
+    if v is None:
+        return ""
+    return "clear change" if v < 0.05 else "could be chance"
+
+
+def _numbers(ctx, row, cited: set) -> pd.DataFrame | None:
+    """The stored evidence as a small Then / Now / Change table. Rows that cannot be read are skipped, never guessed."""
+    ev = ctx.store.evidence_trail(int(row["verdict_id"]))
+    if ev is None or ev.empty:
+        return None
+    if cited:
+        sub = ev[ev["call_id"].isin(cited)]
+        ev = sub if not sub.empty else ev
+    crop = str(row["crop_variant"] or row["crop"] or "").lower()
+    rows, seen = [], set()
+    for r in ev.itertuples():
+        args, val = ui.parse_json(r.args) or {}, ui.parse_json(r.value)
+        if not isinstance(val, dict) or not isinstance(args, dict):
+            continue
+        key = (r.tool, repr(sorted(args.items(), key=str)))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if r.tool == "compare_periods":
+                m = str(args.get("measure", ""))
+                old = val.get("old_mean", val.get("old_median"))
+                new = val.get("recent_mean", val.get("recent_median"))
+                ch = val.get("change")
+                if m == "onset_day":
+                    rows.append({"What": "Monsoon start (usual date)", "Then": _date(round(float(old))) if old is not None else "",
+                                 "Now": _date(round(float(new))) if new is not None else "",
+                                 "Change": f"{_num(ch, 0):+g} days" if _num(ch) is not None else "", "Real or chance?": _is_clear(val.get("p_adj", val.get("p_value")))})
+                else:
+                    unit = " days" if m.endswith("_days") else " mm"
+                    rows.append({"What": _measure_name(m), "Then": f"{_num(old):g}{unit}" if _num(old) is not None else "",
+                                 "Now": f"{_num(new):g}{unit}" if _num(new) is not None else "",
+                                 "Change": (f"{_num(ch):+g}{'%' if unit == ' mm' else unit}" if _num(ch) is not None else ""),
+                                 "Real or chance?": _is_clear(val.get("p_adj", val.get("p_value")))})
+            elif r.tool == "crop_area_change":
+                old = val.get("old_mean_ha", val.get("baseline_mean_ha"))
+                new = val.get("recent_mean_ha")
+                ch = val.get("change_pct")
+                th = lambda x: f"{float(x) / 1000:,.1f} thousand ha" if _num(x) is not None else ""
+                rows.append({"What": f"{args.get('crop', 'Crop')} area", "Then": th(old), "Now": th(new),
+                             "Change": f"{_num(ch, 0):+g}%" if _num(ch) is not None else "", "Real or chance?": ""})
+            elif r.tool == "top_crops":
+                rk = val.get("ranking") or []
+                hit = next((x for x in rk if isinstance(x, dict) and crop and
+                            (crop in str(x.get("crop", "")).lower() or str(x.get("crop", "")).lower() in crop)), None)
+                yrs = f"{args.get('first_year', '')}-{args.get('last_year', '')}"
+                rows.append({"What": "Rank among the district's crops", "Then": "",
+                             "Now": (f"{hit.get('rank')} (in {yrs})" if hit else f"not in the top {len(rk)} (in {yrs})"),
+                             "Change": "", "Real or chance?": ""})
+            elif r.tool == "monsoon_onset" and val.get("median_doy") is not None:
+                yrs = f"{args.get('first_year', '')}-{args.get('last_year', '')}"
+                col = "Now" if str(args.get("first_year", "")) >= "2011" else "Then"
+                rows.append({"What": f"Monsoon start (usual date, {yrs})", "Then": "", "Now": "", "Change": "", "Real or chance?": "",
+                             col: _date(round(float(val["median_doy"])))})
+        except (TypeError, ValueError, AttributeError):
+            continue
+    if not rows:
+        return None
+    df = pd.DataFrame(rows).drop_duplicates()
+    return df[[c for c in df.columns if (df[c] != "").any()]].head(5)
+
+
+def _technical(ctx, row, dt):
+    """Everything the old page showed, for reviewers: verifier, reason code, evidence, rule vs Judge, audit trail."""
+    st_ = ctx.store
+    detail, ev, cited = {}, None, set()
+    if pd.notna(row["verdict_id"]):
+        d = st_.verdict_detail(int(row["verdict_id"]))
+        detail = d.iloc[0].to_dict() if d is not None and not d.empty else {}
+        ev = st_.evidence_trail(int(row["verdict_id"]))
+        cj = ui.parse_json(detail.get("cited_call_ids"))
+        cited = set(cj) if isinstance(cj, list) else set()
+        st.caption(f"Full AI explanation: {detail.get('explanation') or 'none stored'}")
+        v = row["verifier"]
+        if isinstance(v, str):
+            st.caption(VERIFIER_NOTE.get(v, f"Verifier status: {v}"))
+        if row["reason"]:
+            st.caption(f"Reason code: {row['reason']}")
+    t1, t2, t3 = st.tabs([f"Evidence ({i(row['n_evidence']) if pd.notna(row['verdict_id']) else 0})", "Rule vs AI judge", "Audit trail"])
+    with t1:
+        if pd.notna(row["verdict_id"]):
+            evidence_view(st_, int(row["verdict_id"]), cited)
+        else:
+            st.caption("No evidence: this line was not checked.")
+    with t2:
+        if pd.notna(row["verdict_id"]):
+            rule_view(row, detail)
+        else:
+            st.caption("No rule check: this line was not checked.")
+    with t3:
+        trail(row, detail, ev, cited)
+
+
+def _detail(ctx, row, dt):
+    st_ = ctx.store
+    code = int(row["census_code_2011"])
+    has_v = pd.notna(row["verdict_id"])
+    label = row["label"] if has_v else None
+    icon, word, color = PLAIN.get(label, ("–", "Not checked", ui.SLATE))
+    ui.md(f'<div style="font-size:22px;font-weight:700;color:{color};margin-bottom:8px">{icon} {word}</div>')
+
+    crop = f" [{ui.esc(row['crop_variant'])}]" if row["crop_variant"] else ""
+    pg = i(row["page"]) if pd.notna(row["page"]) else None
+    ui.md(f'<div class="ma-card"><div class="ma-section-sub" style="margin:0 0 4px">The plan says{f" (page {pg})" if pg else ""}</div>'
+          f'<div style="font-size:16px">“{ui.esc(_plain(row["statement"]))}”{crop}</div></div>')
+    url = plan_url(st_, code)
+    if url:
+        st.link_button(f"Open the plan PDF{f' at page {pg}' if pg else ''}", url + (f"#page={pg}" if pg else ""))
+
+    if not has_v:
+        ui.note("Not checked: this is general advice, which data cannot prove right or wrong.")
+        return
+
+    d = st_.verdict_detail(int(row["verdict_id"]))
+    detail = d.iloc[0].to_dict() if d is not None and not d.empty else {}
+    cj = ui.parse_json(detail.get("cited_call_ids"))
+    cited = set(cj) if isinstance(cj, list) else set()
+    expl = re.sub(r"\s*\[c\d+\](\[c\d+\])*", "", str(detail.get("explanation") or ""))
+
+    ui.section("What the data shows")
+    ui.md(f'<div style="font-size:15px">{ui.esc(_plain(_first(expl)) or "No explanation stored.")}</div>')
+    nums = _numbers(ctx, row, cited)
+    if nums is not None:
+        st.write("")
+        ui.show_df(nums)
+        if "Real or chance?" in nums.columns:
+            st.caption("Then: the years the plan was based on (for rain, 1981-2010). Now: recent years (for rain, 2011-2025). "
+                       "Real or chance?: 'clear change' means a change this big would rarely happen by luck (p below 0.05).")
+        else:
+            st.caption("Then: the years the plan was based on. Now: recent years.")
+    if label == "contradicted" and isinstance(row["reason"], str) and row["reason"] in WHY_PLAIN:
+        ui.md(f'<div style="margin-top:8px"><b>Why:</b> {WHY_PLAIN[row["reason"]]}</div>')
+
+    how = HOW_PLAIN.get(str(row["rule_type"])) if isinstance(row["rule_type"], str) else None
+    if how:
+        ui.md(f'<div style="margin-top:8px"><b>How we checked:</b> {how}</div>')
+
+    if label == "contradicted":
+        fix = _fixes(ctx, code).get(row["claim_id"])
+        if fix:
+            ui.md(f'<div style="margin-top:8px"><b>Suggested fix:</b> {ui.esc(_plain(_first(_fix_only(fix))))} '
+                  f'<span style="color:#6B7F8C">(AI suggestion, not reviewed)</span></div>')
+    st.write("")
+    with st.expander("Technical details for reviewers"):
+        _technical(ctx, row, dt)
+
+
+def render(ctx):
+    st_ = ctx.store
+    dt = ctx.dtable
+    ui.header("Plan Audit", "Check any line of any plan: what it says, and what the data shows now.")
+    a = st_.audit_rows(ctx.run_id)
+    if a is None or a.empty:
+        ui.unavailable("claims", "No claims are loaded for Karnataka.", "<code>python db/load.py --claims data/processed</code>")
+        return
+    a = a.copy()
+    a["verdict_key"] = a["label"].fillna("none")
+    a["Claim"] = a.apply(lambda r: _plain(r["statement"]) + (f"  [{r['crop_variant']}]" if r["crop_variant"] else ""), axis=1)
+    names = dict(zip(dt["census_code_2011"], dt["district_name"]))
+    a["District"] = a["census_code_2011"].map(names).fillna(a["claim_district"])
+
+    # ---- 3 controls
+    opts = {0: "All districts", **district_options(dt)}
+    if "audit_code" not in st.session_state and st.session_state.get("sel_code") in opts:
+        st.session_state["audit_code"] = st.session_state["sel_code"]   # open on the district picked on the other pages
+    c1, c2, c3 = st.columns([1.3, 2.2, 1.5])
+    code = ui.district_select(opts, key="au_pick", label="District", state_key="audit_code", container=c1)
+    result = c2.radio("Show", list(RESULT_OPTS), format_func=RESULT_OPTS.get, horizontal=True, key="au_result")
+    text = c3.text_input("Search", placeholder="groundnut, rainfall, sowing…", key="au_text")
+    with st.expander("More filters"):
+        m1, m2, m3 = st.columns(3)
+        types = sorted(a["claim_type"].dropna().unique())
+        ctype = m1.multiselect("Kind of line", types, format_func=lambda t: TYPE_NAMES.get(t, t), placeholder="All kinds", key="au_type")
+        crops = sorted({c for c in pd.concat([a["crop_variant"], a["crop"]]).dropna().unique() if c})
+        crop = m2.selectbox("Crop", ["All crops"] + crops, key="au_crop")
+        with m3:
+            show_unchecked = st.checkbox("Also show lines that were not checked (general advice)", key="au_unchecked")
+            disputed = st.checkbox("Only lines where the AI and the rule disagreed", key="au_disputed")
+
+    m = pd.Series(True, index=a.index)
+    if code:
+        m &= a["census_code_2011"] == code
+    if result != "all":
+        m &= a["verdict_key"] == result
+    elif not show_unchecked:
+        m &= a["verdict_key"] != "none"
+    if ctype:
+        m &= a["claim_type"].isin(ctype)
+    if crop != "All crops":
+        m &= (a["crop_variant"] == crop) | (a["crop"] == crop)
+    if text.strip():
+        t = text.strip().lower()
+        m &= a["statement"].str.lower().str.contains(t, regex=False, na=False)
+    if disputed:
+        m &= a["verifier"] == "disputed"
+    flt = a[m].copy()
+    # good examples first: rainfall amounts, onset, crops, sowing; rainy-day counts and advice last
+    order = {"rainfall_normal": 0, "crop_area": 1, "sowing_window": 2, "monsoon_onset": 3}
+    flt["_o"] = flt["claim_type"].map(order).fillna(5) + flt["statement"].str.contains("rainy days", case=False, na=False) * 4
+    flt = flt.sort_values(["census_code_2011", "_o", "page"], kind="stable")
+    sig = _sig(code, result, ctype, crop, text, disputed, show_unchecked, ctx.run_id)
+
+    where = f"in {names.get(code, 'this district')}'s plan" if code else "across all plans"
+    what = {"contradicted": "out-of-date", "supported": "still-true", "not_enough_evidence": "can't-tell", "all": ""}[result]
+    ui.md(f'<div class="ma-section-sub" style="margin-top:6px">Showing <b>{len(flt):,}</b> {what} lines {where}.</div>'.replace("  ", " "))
+    if flt.empty:
+        ui.note("Nothing matches. Try another result or clear the search.", "warn")
+        return
+
+    left, right = st.columns([1, 1.4], gap="large")
+    with left:
+        cols = {"": flt["label"].map(lambda l: PLAIN.get(l, ("–", "", ""))[0] if isinstance(l, str) else "–")}
+        if not code:
+            cols["District"] = flt["District"]
+        cols["Line from the plan"] = flt["Claim"]
+        cols["Page"] = flt["page"]
+        tab = pd.DataFrame(cols)
+        pos = ui.select_rows(tab.reset_index(drop=True), key=f"au_tbl_{sig}",
+                             column_config={"Line from the plan": st.column_config.TextColumn(width="large")})
+        st.caption("Click a line to see it on the right.")
+    pos = 0 if pos is None or pos >= len(flt) else pos
+    row = flt.iloc[pos]
+    with right:
+        _detail(ctx, row, dt)
