@@ -11,14 +11,13 @@ from screens.district import rainfall_chart
 from screens.shared import district_options
 
 INDICATORS = {
-    "wet_days": "Wet days per year",
     "days_2_5mm": "Days with 2.5 mm or more",
-    "days_20mm": "Days with 20 mm or more",
-    "days_50mm": "Days with 50 mm or more",
-    "days_100mm": "Days with 100 mm or more",
-    "longest_dry_spell": "Longest dry spell (days)",
     "longest_monsoon_dry_spell": "Longest monsoon dry spell (days)",
 }
+
+# Left out of this page: the rainfall series stored for "Bijapur" mixes grid cells of Bijapur (Karnataka) and Bijapur (Chhattisgarh).
+# The audit itself used a separate, correct data build for Bijapur.
+EXCLUDED = ["Bijapur"]
 
 
 def _palette(n):
@@ -52,6 +51,19 @@ def compare_table(jj: pd.DataFrame, picks: list[str]) -> pd.DataFrame:
     return pd.DataFrame(rows).round({"1981-2010 mean (mm)": 0, "2011-2025 mean (mm)": 0, "Change (%)": 1})
 
 
+def change_chart(tab: pd.DataFrame):
+    """Horizontal bars of the change in mean June-September rainfall per district: red = less rain, green = more."""
+    d = tab.copy()
+    d["Direction"] = ["Less rain" if v < 0 else "More rain" for v in d["Change (%)"]]
+    return alt.Chart(d).mark_bar(cornerRadiusEnd=3).encode(
+        y=alt.Y("District:N", title=None, sort=alt.EncodingSortField(field="Change (%)", order="ascending")),
+        x=alt.X("Change (%):Q", title="Change in mean June-September rainfall, 1981-2010 to 2011-2025 (%)"),
+        color=alt.Color("Direction:N", legend=None, scale=alt.Scale(domain=["Less rain", "More rain"], range=[ui.RED, ui.GREEN])),
+        tooltip=["District:N", alt.Tooltip("Change (%):Q", format="+.1f"), alt.Tooltip("1981-2010 mean (mm):Q", format=",.0f"),
+                 alt.Tooltip("2011-2025 mean (mm):Q", format=",.0f"), "Deficient years:Q"],
+    ).properties(height=ui.plot_h(22 * len(d)))
+
+
 def render(ctx):
     st_ = ctx.store
     ui.header("Rainfall Analytics", "June-September rainfall for Karnataka's districts, 1981-2025. This page reads the pre-aggregated monsoon table, not the daily data, "
@@ -61,6 +73,7 @@ def render(ctx):
         ui.unavailable("rainfall series", "No June-September rainfall rows were found for Karnataka districts.",
                        "daily rainfall loaded with <code>db/load.py --p1</code>, and the view <code>mv_jjas_rainfall</code> refreshed")
         return
+    jj = jj[~jj["district_name"].isin(EXCLUDED)]
     names = sorted(jj["district_name"].unique())
     dt = ctx.dtable
     code_name = {int(c): str(n) for c, n in zip(dt["census_code_2011"], dt["district_name"])}
@@ -70,8 +83,9 @@ def render(ctx):
         ui.note("Choose at least one district.")
         return
 
-    t1, t2, t3, t4 = st.tabs(["Monsoon trend", "Baseline vs recent", "Rain days and dry spells", "All Karnataka districts"])
+    t1, t3, t4 = st.tabs(["Monsoon trend", "Rain days and dry spells", "All Karnataka districts"])
     with t1:
+        ui.section("June-September rainfall by year", "Each year's monsoon rainfall, with the 1981-2010 baseline and the 2011-2025 recent average the audit compares.")
         if len(picks) == 1:
             s = jj[jj["district_name"] == picks[0]][["year", "jjas_mm"]]
             summ = calc.rainfall_summary(s)
@@ -82,15 +96,6 @@ def render(ctx):
             st.caption("Shaded bands mark the 1981-2010 baseline and the 2011-2025 recent period.")
         ui.show_df(compare_table(jj, picks))
 
-    with t2:
-        ct = compare_table(jj, picks)
-        long = ct.melt(id_vars=["District"], value_vars=["1981-2010 mean (mm)", "2011-2025 mean (mm)"], var_name="Period", value_name="Mean (mm)")
-        bar = alt.Chart(long).mark_bar(size=28, cornerRadiusEnd=3).encode(
-            x=alt.X("District:N", title=None, axis=alt.Axis(labelAngle=-30)), xOffset="Period:N",
-            y=alt.Y("Mean (mm):Q", title="Mean June-September rainfall (mm)"),
-            color=alt.Color("Period:N", title=None, scale=alt.Scale(domain=["1981-2010 mean (mm)", "2011-2025 mean (mm)"], range=[ui.NAVY, ui.AMBER])),
-            tooltip=["District:N", "Period:N", alt.Tooltip("Mean (mm):Q", format=",.0f")]).properties(height=320)
-        ui.show_chart(bar)
         recs = []
         for d in picks:
             sd = jj[jj["district_name"] == d][["year", "jjas_mm"]]
@@ -100,15 +105,15 @@ def render(ctx):
                     recs.append({"District": d, "Year": int(y), "Status": "Deficient" if float(v) < thr else "Not deficient"})
         years = pd.DataFrame(recs)
         if not years.empty:
-            ui.section("Deficient years, 2011-2025", "A year is deficient when June-September rainfall is below 80% of the 1981-2010 mean for that district.")
+            ui.section("Deficient years, 2011-2025", "Marks each recent year in red when June-September rainfall fell below 80% of the district's 1981-2010 mean.")
             strip = alt.Chart(years).mark_rect(cornerRadius=3).encode(
                 x=alt.X("Year:O", title=None, axis=alt.Axis(labelAngle=-90)), y=alt.Y("District:N", title=None),
                 color=alt.Color("Status:N", title=None, scale=alt.Scale(domain=["Deficient", "Not deficient"], range=[ui.RED, "#CFE2DE"])),
                 tooltip=["District:N", "Year:O", "Status:N"]).properties(height=ui.plot_h(max(60, 34 * len(picks))))
             ui.show_chart(strip)
-        ui.show_df(ct)
 
     with t3:
+        ui.section("Rainy days and monsoon dry spells", "Rainy days (2.5 mm or more, the IMD definition) per year, and the longest dry gap inside each June-September monsoon.")
         ci = st_.climate_indicators()
         if ci is None or ci.empty:
             ui.unavailable("rain days and dry spells", "The annual indicator table has no rows for Karnataka districts.",
@@ -124,18 +129,21 @@ def render(ctx):
             ).properties(height=330)
             ui.show_chart(ch)
             thin = d[d["observation_days"] < 360]
-            st.caption("Counts are per calendar year from the annual indicator table, not June-September only (except the monsoon dry spell). "
-                       "Thresholds are 2.5, 20, 50 and 100 mm per day.")
+            st.caption("Rainy days are counted over the whole calendar year; the monsoon dry spell covers June-September only.")
             if len(thin):
                 ui.note(f"{len(thin)} district-years in this selection have fewer than 360 observation days, so their counts may be understated "
                         f"(for example {', '.join(f'{r.district_name} {int(r.year)}' for r in thin.head(3).itertuples())}).", "warn")
 
     with t4:
+        ui.section("Change in monsoon rainfall, all districts", "How much each district's average June-September rainfall changed from 1981-2010 to 2011-2025.")
         rule = st_.rain_rule_all()
         if rule is None or rule.empty:
             ui.unavailable("district rainfall rule", "The view <code>v_rainfall_rule</code> returned no Karnataka rows.")
         else:
+            rule = rule[~rule["district_name"].isin(EXCLUDED)]
             tab = rule.rename(columns={"district_name": "District", "old_mean_mm": "1981-2010 mean (mm)", "recent_mean_mm": "2011-2025 mean (mm)",
                                        "change_pct": "Change (%)", "deficient_years": "Deficient years"}).sort_values("Change (%)")
-            ui.show_df(tab)
+            ui.show_chart(change_chart(tab))
+            st.caption("Red: less rain in 2011-2025 than in 1981-2010. Green: more rain.")
+            ui.show_df(tab, height=35 * (len(tab) + 1) + 3)  # tall enough for every row, so only the page scrolls
             st.caption("Sorted from the largest decrease. These are the same figures the rainfall rules in the checks use.")
